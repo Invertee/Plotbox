@@ -14,7 +14,7 @@
 // The default is Paris's twenty arrondissements, from opendata.paris.fr.
 
 title("Red pencil · GeoJSON")
-output({
+output(region || {
   width: "10in",
   height: "7.5in",
   scale: "1:85000",
@@ -66,18 +66,18 @@ const water = areas.union(engine.ocean(), areas.polygons(features.tiles("water")
 const parks = areas.difference(areas.polygons(features.tiles("parks", "forest")), water)
 const streets = lines.clip(lines.of(features.tiles("roads")), areas.difference(frame, water))
 
-const data = features.geojson(DATA)
+const data = region ? features.tiles("landuse:residential,industrial,commercial,retail", "buildings") : features.geojson(DATA)
 const dataAreas = areas.polygons(data)
 // Shared borders drawn once: a polygon's edge and its neighbour's are one line.
 const dataEdges = lines.dedupe(lines.segments(data))
 // …then doubled: the outline of a thin strip round them, a line either side.
 const edgeStrip = areas.buffer(dataEdges, `${parseFloat(DOUBLE) / 2}mm`)
 const dataEdgesDouble = lines.rings(edgeStrip)
-const dataPoints = areas.around(data, POINT_R)
+const dataPoints = areas.around(region ? features.tiles("place:city,town,village,suburb,quarter,neighbourhood") : data, POINT_R)
 const dataHatch = fills.fill({ in: dataAreas, ...FILL_DATA })
 
 const names = modules.labels({
-  from: data,
+  from: region ? features.tiles("place:city,town,village,suburb,quarter,neighbourhood") : data,
   keys: NAME_KEYS,
   font: FONT,
   size: "2.6mm",

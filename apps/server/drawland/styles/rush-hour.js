@@ -9,7 +9,7 @@
 //   drawland rush-hour -o boston.svg
 
 title("Rush hour · live transit")
-output({
+output(region || {
   width: "10in",
   height: "8in",
   scale: "1:50000",
@@ -74,6 +74,24 @@ const frame = page.frame
 const water = areas.union(engine.ocean(), areas.polygons(features.tiles("water")))
 const streets = lines.clip(lines.of(features.tiles("transportation:primary,secondary,tertiary,minor,trunk,motorway")), areas.difference(frame, water))
 
+if (region) {
+  // Transit tiles describe infrastructure. Vehicle positions are available only in the Boston feed.
+  const rail = lines.of(features.tiles("rail"))
+  const routes = lines.of(features.tiles("transportation:motorway,trunk,primary"))
+  const stops = features.tiles("poi:railway,bus,railway_station,bus_stop,subway")
+  const stations = areas.around(stops, STATION_R)
+  const hubs = areas.around(features.tiles("place:city,town,village,suburb,quarter"), TRAIN_R)
+  const names = modules.labels({ from: stops, keys: ["name"], size: 1.8, padding: 0.5, marker: STATION_R })
+  const offsets = Array.from({ length: Math.floor(BAR_PASSES / 2) }, (_, i) => lines.rings(areas.buffer(rail, (i + 1) * STEP)))
+  draw({ id: "water", from: lines.rings(water), stroke: pen(BASE) })
+  draw({ id: "streets", from: lines.of(features.tiles("roads")), stroke: pen(BASE) })
+  draw({ id: "arteries", from: routes, stroke: pen("#d89d24") })
+  draw({ id: "rail", from: lines.join(...(BAR_PASSES % 2 ? [rail] : []), ...offsets), stroke: pen("#c52c36") })
+  draw({ id: "stations", from: lines.rings(stations), stroke: pen(INK) })
+  draw({ id: "centres", from: fills.fill({ in: hubs, ...SOLID }), stroke: pen("#337ab7") })
+  draw({ id: "names", from: names.lines, stroke: pen(INK) })
+  compose.mask({ from: areas.union(stations, hubs, names.area), occludes: ["rail", "arteries", "streets"] })
+} else {
 const network = features.geojson(LINE_GEO)
 // One point per station: the platforms' parent stations, which the reply
 // carries alongside them (`included`).
@@ -163,3 +181,5 @@ const nameIds = [...LINES.flatMap((l) => [`name_${l.id}`, `name_${l.id}_fill`]),
 compose.mask({ name: "train_halo", from: beadRoom, occludes: [...base, ...bars, stationRings, ...nameIds] })
 compose.mask({ name: "name_room", from: nameRoom, occludes: [...base, ...bars, stationRings] })
 compose.mask({ name: "title_room", from: headRoom, occludes: [...base, ...bars, stationRings, "names_stations", ...lineBars.map((l) => `trains_${l.id}`)] })
+
+}

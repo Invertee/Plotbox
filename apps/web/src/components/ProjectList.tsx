@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import { useEffect, useState } from 'react';
 import { ArrowRight, Cable, CirclePlus, LibraryBig, PenTool, Trash2, X } from 'lucide-react';
 import type { Orientation, PaperColour, PaperPreset, ProjectMode, ProjectSummary } from '@plotter/core';
@@ -85,8 +86,8 @@ function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreat
       {mode === 'linocut' && <div className="notice">Imports SVG paths as cuts. A fixed straight blade is lifted and grouped into direction passes, with machine pauses so you can rotate it by hand.</div>}
       <div className="field-row"><label>Paper<select value={preset} onChange={(event) => setPreset(event.target.value as PaperPreset)}>{Object.keys(PAPER_SIZES).map((size) => <option key={size}>{size}</option>)}<option value="custom">Custom</option></select></label><label>Orientation<select value={orientation} onChange={(event) => setOrientation(event.target.value as Orientation)}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label></div>
       <label>Paper colour<select value={paperColour} onChange={(event) => setPaperColour(event.target.value as PaperColour)}><option value="white">White</option><option value="black">Black</option><option value="grey">Grey</option><option value="blue">Blue</option><option value="navy">Navy</option></select></label>
-      {preset === 'custom' && <div className="field-row"><label>Width (mm)<input type="number" min="20" value={width} onChange={(event) => setWidth(Number(event.target.value))} /></label><label>Height (mm)<input type="number" min="20" value={height} onChange={(event) => setHeight(Number(event.target.value))} /></label></div>}
-      <label>Safe margin (mm)<input type="number" min="0" max={Math.min(...dimensions) / 2 - 1} value={margin} onChange={(event) => setMargin(Number(event.target.value))} /></label>
+      {preset === 'custom' && <div className="field-row"><label>Width (mm)<NumberInput min="20" value={width} onValueChange={nextValue => setWidth(nextValue)} /></label><label>Height (mm)<NumberInput min="20" value={height} onValueChange={nextValue => setHeight(nextValue)} /></label></div>}
+      <label>Safe margin (mm)<NumberInput min="0" max={Math.min(...dimensions) / 2 - 1} value={margin} onValueChange={nextValue => setMargin(nextValue)} /></label>
       <div className="paper-summary"><span style={{ aspectRatio: `${dimensions[0]}/${dimensions[1]}`, backgroundColor: PAPER_COLOURS[paperColour] }} /><div><strong>{dimensions[0]} × {dimensions[1]} mm</strong><small>Drawable area {dimensions[0] - margin * 2} × {dimensions[1] - margin * 2} mm · {paperColour} paper</small></div></div>
       {error && <div className="notice error">{error}</div>}
       <div className="modal-actions"><button type="button" className="button quiet" onClick={onClose}>Cancel</button><button className="button primary" disabled={busy || !name.trim()}>{busy ? 'Creating…' : 'Create project'}</button></div>

@@ -1,17 +1,20 @@
 /// <reference lib="webworker" />
-import type { TerrainData, ReliefSettings, PlotLayer, IsometricSettings, IsometricGlyph, CanvasSettings, ColourSeparationSettings, PenProfile, PlotPass, PlotGeometry, PlotPath, Point, PreprocessSettings, RasterPlacementSettings, TurtlePlacementSettings } from '@plotter/core';
+import type { ProjectMode, ProjectState, TerrainData, ReliefSettings, PlotLayer, IsometricSettings, IsometricGlyph, CanvasSettings, ColourSeparationSettings, PenProfile, PlotPass, PlotGeometry, PlotPath, Point, PreprocessSettings, RasterPlacementSettings, TurtlePlacementSettings } from '@plotter/core';
 import { calculateImagePlacement, drawableBounds, type Bounds } from '@plotter/geometry';
 import { generateRelief, generateIsometric, addPaintPressure, generateSpiroglyph, generateSpiralBlocks, generateScanlines, generateColourSeparation, generateColourTonalAreaFill, generateScribbleColourUnderlay, generateTonalAreaFill, traceRasterContours, generateContinuousScribble, generateStraightLinePortrait } from '@plotter/algorithms';
 import { turtleDraw } from 'turtletoy';
-import { generateIsometricMaze } from '@plotter/algorithms';
-import { INSECT, generateInsect, TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
-import { generateLinearBlocks } from '@plotter/algorithms';
+
+import { TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
+import { generateAlgorithm, generateVectorLayers, generateMapTitle, generateMapAnnotations, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, generateLinearBlocks } from '@plotter/algorithms';
 
 type Job = {
   terrain?: TerrainData;
   relief?: Partial<ReliefSettings>;
   layers: PlotLayer[];
-  mode?: 'engraving';
+  mode: ProjectMode;
+  mapTitle: ProjectState['mapTitle'];
+  annotations: ProjectState['mapAnnotations'];
+  bounds: ProjectState['mapSettings']['bounds'];
   isometric?: IsometricSettings;
   isometricGlyphs?: IsometricGlyph[];
   jobId: number;
@@ -29,7 +32,17 @@ type Job = {
 };
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
-const progress = (jobId: number, value: number, message: string) => scope.postMessage({ type: 'progress', jobId, value, message });
+let lastStage = '';
+let lastUpdate = 0;
+let lastValue = 0;
+function progress(jobId: number, value: number, message: string) {
+  const now = performance.now();
+  if (message === lastStage && now - lastUpdate < 50 && value - lastValue < 0.1 && value < 1) return;
+  lastStage = message;
+  lastUpdate = now;
+  lastValue = value;
+  scope.postMessage({ type: 'progress', jobId, value, message });
+}
 const numberSetting = (settings: Job['settings'], key: string, fallback: number) => Number(settings[key] ?? fallback);
 const stringSetting = (settings: Job['settings'], key: string, fallback: string) => String(settings[key] ?? fallback);
 const clamp = (value: number, minimum = 0, maximum = 1) => Math.max(minimum, Math.min(maximum, value));
@@ -496,21 +509,45 @@ function turtleGeometry(job: Job): PlotGeometry {
   return { generator: job.algorithmId, paths, generatedAt: new Date().toISOString() };
 }
 
+async function render(job: Job): Promise<PlotGeometry> {
+  const { jobId, mode, algorithmId, canvas, settings, passIds } = job;
+  if (mode === 'map' || mode === 'drawland' || mode === 'svg' || mode === 'linocut') {
+    const layers = job.layers.filter(layer => layer.visible && layer.sourcePaths?.length);
+    const result = generateVectorLayers(layers, (i, layer) =>
+      progress(jobId, i / layers.length, 'Layer ' + (i + 1) + ' of ' + layers.length + ' · ' + layer.name));
+    if (mode === 'map' || mode === 'drawland') {
+      progress(jobId, 0, 'Applying map labels and masks');
+      const annotations = job.annotations ?? [];
+      const masked = maskPathsBehindMapTitle(maskPathsBehindMapAnnotations(result.paths, annotations, canvas), job.mapTitle, job.bounds, canvas);
+      result.paths = [...masked, ...generateMapAnnotations(annotations, canvas).paths, ...generateMapTitle(job.mapTitle, job.bounds, canvas).paths];
+    }
+    return result;
+  }
+  if (mode === 'topography') {
+    progress(jobId, 0, 'Building terrain relief');
+    const result = generateRelief(canvas, job.terrain!, job.relief ?? {}, job.layers);
+    result.paths = [...maskPathsBehindMapTitle(result.paths, job.mapTitle, job.bounds, canvas), ...generateMapTitle(job.mapTitle, job.bounds, canvas).paths];
+    return result;
+  }
+  if (mode === 'isometric') {
+    progress(jobId, 0, 'Projecting isometric geometry');
+    return generateIsometric(canvas, job.isometric ?? {}, job.isometricGlyphs ?? [], passIds);
+  }
+  if (algorithmId.startsWith('raster.')) return rasterGeometry(job);
+  if (algorithmId === 'generative.turtle') return turtleGeometry(job);
+  if (algorithmId === TEXT_DESIGN.id) {
+    progress(jobId, 0, 'Laying out text and tracing glyphs');
+    return generateTextDesign(canvas, settings, passIds);
+  }
+  progress(jobId, 0, 'Generating paths');
+  return generateAlgorithm(algorithmId, canvas, settings, passIds, (value, stage) => progress(jobId, value, stage));
+}
+
 scope.onmessage = async (event: MessageEvent<Job>) => {
   const job = event.data;
   try {
-    progress(job.jobId, 0.01, 'Starting render');
-    if (job.algorithmId === INSECT.id) {
-      const result = generateInsect(job.canvas, job.settings, job.passIds);
-      scope.postMessage({ type: 'complete', jobId: job.jobId, result });
-      return;
-    }
-    if (job.algorithmId === TEXT_DESIGN.id) {
-      const result = await generateTextDesign(job.canvas, job.settings, job.passIds);
-      scope.postMessage({ type: 'complete', jobId: job.jobId, result });
-      return;
-    }
-    const result = job.algorithmId === 'generative.isometric-maze' ? generateIsometricMaze(job.canvas, job.settings, job.passIds) : job.algorithmId === 'topography.relief' ? generateRelief(job.canvas, job.terrain!, job.relief ?? {}, job.layers) : job.algorithmId.startsWith('isometric.') ? generateIsometric(job.canvas, job.isometric ?? {}, job.isometricGlyphs ?? [], job.passIds) : job.algorithmId === 'generative.turtle' ? turtleGeometry(job) : rasterGeometry(job);
+    const result = await render(job);
+    progress(job.jobId, 0, 'Preparing preview · ' + result.paths.length.toLocaleString() + ' paths');
     scope.postMessage({ type: 'complete', jobId: job.jobId, result });
   } catch (error) {
     scope.postMessage({ type: 'error', jobId: job.jobId, message: error instanceof Error ? error.message : String(error) });

@@ -1,12 +1,15 @@
+import { NumberInput } from './NumberInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, FileCode2, MapPin, Plus, Search, Trash2 } from 'lucide-react';
 import { MAP_ANNOTATION_FONT_OPTIONS, VECTOR_ALGORITHMS, algorithmDefaults } from '@plotter/algorithms';
+import { DrawlandScript, starterScript } from './DrawlandScript';
+import { RenderProgress } from './RenderProgress';
 import { DrawlandProgress } from './DrawlandProgress';
 import { DRAWLAND_STYLES, drawlandControls, fixedMaps, makeId, type MapShape, type MapAnnotation, type PlotLayer, type ProjectState } from '@plotter/core';
 import { api } from '../api';
 import { drawlandLayers, glyphSvgToPaths, importedMapToLayers, parseSvgLayers, type MapSearchResult } from '../vectorSources';
 import { loadGlyphLibrary } from './Glyphbox';
-import { dimensionsForBounds, MapRegionPicker, type MapBounds, type MapView } from './MapRegionPicker';
+import { boundsForView, dimensionsForBounds, MapRegionPicker, type MapBounds, type MapView } from './MapRegionPicker';
 
 type UpdateState = (update: Partial<ProjectState> | ((state: ProjectState) => ProjectState)) => void;
 
@@ -37,7 +40,11 @@ export function MapSourcePanel({ state, updateState, relief = false, drawland = 
   useEffect(() => () => drawlandRequest.current?.abort(), [state.canvas.widthMm, state.canvas.heightMm, state.canvas.marginMm]);
   const style = state.mapSettings.drawlandStyle ?? 'pen-atlas';
   const [progress, setProgress] = useState<string[]>([]);
-  const fixed = drawland && fixedMaps[style];
+  const custom = drawland && state.mapSettings.drawlandCustom;
+  const script = state.mapSettings.drawlandScript ?? starterScript;
+  const fixed = drawland && !custom && state.mapSettings.drawlandOriginal && fixedMaps[style];
+  const styleName = custom ? 'Custom script' : DRAWLAND_STYLES[style];
+  const aspect = Math.max(0.1, (state.canvas.widthMm - 2 * state.canvas.marginMm) / Math.max(1, state.canvas.heightMm - 2 * state.canvas.marginMm));
   const settings = state.mapSettings.drawlandSettings?.[style] ?? {};
   const changeSettings = (values: Record<string, number>, reset = false) => updateState({
     mapSettings: { ...state.mapSettings,
@@ -73,7 +80,7 @@ export function MapSourcePanel({ state, updateState, relief = false, drawland = 
         const widthMm = canvas.widthMm - 2 * canvas.marginMm;
         const heightMm = canvas.heightMm - 2 * canvas.marginMm;
         const scale = !bounds ? 10000 : dimensionsForBounds(bounds).widthKm * 1_000_000 / widthMm;
-        const svg = await api.drawland({ style, settings, bearing, latitude: view.latitude, longitude: view.longitude, widthMm, heightMm, scale, spacingMm }, controller.signal, report);
+        const svg = await api.drawland({ style, original: Boolean(fixed), script: custom ? script : undefined, settings, bearing, latitude: view.latitude, longitude: view.longitude, widthMm, heightMm, scale, spacingMm }, controller.signal, report);
         report('Importing pen layers');
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         if (controller.signal.aborted) return;
@@ -87,9 +94,9 @@ export function MapSourcePanel({ state, updateState, relief = false, drawland = 
               passId: passIds[index % passIds.length]!,
               secondaryPassId: passIds[(index + 1) % passIds.length]!,
             })),
-            sourceName: `${DRAWLAND_STYLES[style]} · ${fixed || state.mapSettings.query.trim() || 'Selected region'}`,
+            sourceName: `${styleName} · ${fixed || (custom ? 'Script output' : state.mapSettings.query.trim()) || 'Selected region'}`,
             sourceAttribution: 'Drawland · OpenFreeMap · © OpenStreetMap contributors · ODbL',
-            mapSettings: { ...current.mapSettings, bounds: fixed ? undefined : bounds, importedShape: 'rectangle' },
+            mapSettings: { ...current.mapSettings, bounds: fixed || custom ? undefined : bounds, importedShape: 'rectangle' },
             algorithmId: 'vector.layers',
           };
         });
@@ -122,15 +129,29 @@ export function MapSourcePanel({ state, updateState, relief = false, drawland = 
     {!fixed && <form className="map-search" onSubmit={(event) => void search(event)}><label>Place or address<input value={state.mapSettings.query} placeholder="e.g. Belfast City Hall" onChange={(event) => updateState({ mapSettings: { ...state.mapSettings, query: event.target.value } })} /></label><button className="button primary" disabled={searching}><Search size={15} /> {searching ? 'Searching…' : 'Search'}</button></form>}
     {!fixed && results.length > 0 && <div className="map-results">{results.map((result) => <button type="button" key={result.id} onClick={() => selectResult(result)}><MapPin /><span><strong>{result.displayName}</strong><small>{result.type} · show on map</small></span></button>)}</div>}
     {drawland ? <>
-      <label>Map style<select disabled={downloading} value={style} onChange={event => updateState({ mapSettings: { ...state.mapSettings, drawlandStyle: event.target.value as typeof style } })}>
+      <label>Map style<select disabled={downloading} value={custom ? 'custom' : style} onChange={event => updateState({ mapSettings: { ...state.mapSettings,
+        drawlandCustom: event.target.value === 'custom', drawlandOriginal: false,
+        drawlandStyle: event.target.value === 'custom' ? style : event.target.value as typeof style } })}>
+        <option value="custom">Custom script</option>
         {Object.entries(DRAWLAND_STYLES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
+      {custom ? <DrawlandScript script={script} busy={downloading}
+        change={drawlandScript => { setError(''); updateState({ mapSettings: { ...state.mapSettings, drawlandScript } }); }}
+        run={() => void downloadRegion(boundsForView(view, aspect))} /> : <>
+      {fixedMaps[style] && <label className="check-field"><input type="checkbox" disabled={downloading} checked={Boolean(fixed)}
+        onChange={event => updateState({ mapSettings: { ...state.mapSettings, drawlandOriginal: event.target.checked } })} />
+        Use original map · {fixedMaps[style]}</label>}
+      {!fixed && style === 'rush-hour' && <small>Shows local rail, roads and stops. Live vehicles are available on the original Boston map.</small>}
+      {!fixed && style === 'red-pencil' && <small>Highlights local buildings and land use in red.</small>}
       <details className="drawland-settings" key={style}>
         <summary>Drawing settings · {drawlandControls[style].length + Number(style === 'pen-atlas')}</summary>
         <div className="stack">
           {drawlandControls[style].map(c => {
             const value = settings[c.key] ?? c.initial;
-            return <label key={c.key}>{c.label} · {value}
+            return <label key={c.key}>{!fixed && style === 'rush-hour' && c.key === 'train' ? 'Place radius · mm' :
+              !fixed && style === 'red-pencil' && c.key === 'data' ? 'Building hatching · mm' :
+              !fixed && style === 'true-north' && c.key === 'dash' ? 'Ring dash · mm' :
+              !fixed && style === 'looking-glass' ? ({ near: 'Lens core', far: 'Lens reach', step: 'Grid spacing' } as Record<string, string>)[c.key] : c.label} · {value}
               <input type="range" min={c.min} max={c.max} step={c.step} disabled={downloading} value={value}
                 onChange={event => changeSettings({ ...settings, [c.key]: Number(event.target.value) })} />
             </label>;
@@ -141,22 +162,24 @@ export function MapSourcePanel({ state, updateState, relief = false, drawland = 
           </label>}
           <button className="button" type="button" disabled={downloading} onClick={() => changeSettings({}, true)}>Reset style settings</button>
         </div>
-      </details>
+      </details></>}
+      {custom && error && <div role="alert" className="notice error">{error}</div>}
       {fixed ? <small>{fixed} · Original map fitted to your paper. Settings use the original drawing size.</small> : <>
-      <label>Bearing (degrees clockwise)<input type="number" min="-180" max="180" disabled={downloading} value={bearing}
-        onChange={event => updateState({ mapSettings: { ...state.mapSettings, bearing: Number(event.target.value) } })} /></label>
+      <label>Bearing (degrees clockwise)<NumberInput min="-180" max="180" disabled={downloading} value={bearing}
+        onValueChange={nextValue => updateState({ mapSettings: { ...state.mapSettings, bearing: nextValue } })} /></label>
       <small>Download to apply the style and bearing. The picker shows north up.</small></>}
     </> : <>
     <div className={`map-data-options ${dataSource === 'openstreetmap' ? 'osm-only' : ''}`}><label>Download<select value={dataSource} onChange={(event) => { const next = event.target.value as typeof dataSource; updateState({ mapSettings: { ...state.mapSettings, dataSource: next, includeTopography: next !== 'openstreetmap' } }); }}><option value="both">OSM + terrain</option><option value="terrain">Terrain only</option>{!relief && <option value="openstreetmap">OpenStreetMap only</option>}</select></label>{!relief && dataSource !== 'openstreetmap' && <label>Contour interval<select value={state.mapSettings.contourInterval ?? 10} onChange={(event) => updateState({ mapSettings: { ...state.mapSettings, contourInterval: Number(event.target.value) } })}><option value={5}>5 m</option><option value={10}>10 m</option><option value={20}>20 m</option><option value={25}>25 m</option><option value={50}>50 m</option><option value={100}>100 m</option><option value={200}>200 m</option></select></label>}<small>{relief ? 'Downloads real elevations. Choose OSM + terrain to include lakes and rivers.' : dataSource === 'terrain' ? 'Only plot-ready elevation contours will be downloaded.' : dataSource === 'openstreetmap' ? 'Only OSM vectors. Large areas automatically omit buildings and minor roads.' : 'OSM and contours together. Large areas automatically omit buildings and minor roads.'}</small></div>
     <label>Region shape<select value={state.mapSettings.shape ?? 'rectangle'} disabled={downloading} onChange={event => updateState({ mapSettings: { ...state.mapSettings, shape: event.target.value as MapShape } })}><option value="rectangle">Rectangle · paper proportions</option><option value="square">Square</option><option value="circle">Circle</option></select></label>
     <small>The shape applies when you download a region.</small>
     </>}
-    {drawland && downloading && <DrawlandProgress name={DRAWLAND_STYLES[style]} lines={progress} stop={() => drawlandRequest.current?.abort('stop')} />}
+    {!drawland && downloading && <RenderProgress title={relief ? 'Terrain' : 'Map'} stage={dataSource === 'both' ? 'Downloading map and terrain' : dataSource === 'terrain' ? 'Downloading elevations' : 'Downloading map features'} />}
+    {drawland && downloading && <DrawlandProgress name={styleName} lines={progress} stop={() => drawlandRequest.current?.abort('stop')} />}
     {fixed ? <button type="button" disabled={downloading} className="button primary full" onClick={() => void downloadRegion()}>
       {downloading ? 'Drawing…' : 'Draw ' + fixed}
-    </button> : <MapRegionPicker shape={state.mapSettings.shape} view={view} aspect={Math.max(0.1, (state.canvas.widthMm - state.canvas.marginMm * 2) / Math.max(1, state.canvas.heightMm - state.canvas.marginMm * 2))} busy={downloading} hasImport={Boolean(state.sourceName)} onChange={(next) => updateState({ mapSettings: { ...state.mapSettings, ...next } })} onDownload={(bounds) => void downloadRegion(bounds)} />}
+    </button> : <MapRegionPicker shape={state.mapSettings.shape} view={view} aspect={aspect} busy={downloading} hasImport={Boolean(state.sourceName)} onChange={(next) => updateState({ mapSettings: { ...state.mapSettings, ...next } })} onDownload={(bounds) => void downloadRegion(bounds)} />}
     {state.sourceName && <div className="source-summary"><strong>{state.sourceName}</strong><span>{relief && state.mapSettings.terrain ? `${state.mapSettings.terrain.width} × ${state.mapSettings.terrain.height} elevation samples` : `${state.layers.reduce((total, layer) => total + (layer.sourcePaths?.length ?? 0), 0).toLocaleString()} map features in ${state.layers.length} layers`}</span></div>}
-    {error && <div className="notice error">{error}</div>}
+    {!custom && error && <div className="notice error">{error}</div>}
     <p className="attribution">{state.sourceAttribution ?? 'Map data © OpenStreetMap contributors · ODbL'}</p>
   </div>;
 }
@@ -228,7 +251,7 @@ export function MapAnnotationPanel({ state, updateState }: { state: ProjectState
       <div className="annotation-settings">
         <label>Label<input value={annotation.label} placeholder="Location name" onChange={(event) => updateAnnotation(annotation.id, { label: event.target.value })} /></label>
         <label>Marker<select value={annotation.glyphId ?? ''} onChange={(event) => { const glyph = glyphUpdate(event.target.value); if (glyph) updateAnnotation(annotation.id, glyph); }}>{annotation.glyphId && !mapGlyphs.some((glyph) => glyph.id === annotation.glyphId) && <option value={annotation.glyphId}>{annotation.glyphName ?? 'Saved Glyphbox marker'} (saved)</option>}{mapGlyphs.map((glyph) => <option value={glyph.id} key={glyph.id}>{glyph.name}</option>)}</select></label>
-        <div className="field-row compact"><label>X position (%)<input type="number" min="0" max="100" step="1" value={annotation.xPercent} onChange={(event) => updateAnnotation(annotation.id, { xPercent: Number(event.target.value) })} /></label><label>Y position (%)<input type="number" min="0" max="100" step="1" value={annotation.yPercent} onChange={(event) => updateAnnotation(annotation.id, { yPercent: Number(event.target.value) })} /></label></div>
+        <div className="field-row compact"><label>X position (%)<NumberInput min="0" max="100" step="1" value={annotation.xPercent} onValueChange={nextValue => updateAnnotation(annotation.id, { xPercent: nextValue })} /></label><label>Y position (%)<NumberInput min="0" max="100" step="1" value={annotation.yPercent} onValueChange={nextValue => updateAnnotation(annotation.id, { yPercent: nextValue })} /></label></div>
         <LayerRange label="Marker size" value={annotation.markerSizeMm} min={2} max={30} step={0.5} unit="mm" onChange={(value) => updateAnnotation(annotation.id, { markerSizeMm: value })} />
         <LayerRange label="Label size" value={annotation.labelSizeMm} min={1.5} max={15} step={0.5} unit="mm" onChange={(value) => updateAnnotation(annotation.id, { labelSizeMm: value })} />
         <label>Font<select value={annotation.font} onChange={(event) => updateAnnotation(annotation.id, { font: event.target.value })}>{MAP_ANNOTATION_FONT_OPTIONS.map((option) => <option value={option.id} key={option.id}>{option.label}</option>)}</select></label>
@@ -260,7 +283,7 @@ export function VectorLayerEditor({ state, updateState }: { state: ProjectState;
         <summary><label className="check-field" onClick={(event) => event.stopPropagation()}><input type="checkbox" checked={layer.visible} onChange={(event) => updateLayer(layer.id, { visible: event.target.checked })} /><span><strong>{layer.name}</strong><small>{layer.sourcePaths?.length ?? 0} paths · {layer.sourceCategory ?? 'SVG'}</small></span></label><span className="layer-tools"><button title="Move up" disabled={index === 0} onClick={(event) => { event.preventDefault(); moveLayer(index, -1); }}><ChevronUp /></button><button title="Move down" disabled={index === state.layers.length - 1} onClick={(event) => { event.preventDefault(); moveLayer(index, 1); }}><ChevronDown /></button><button title="Remove layer" onClick={(event) => { event.preventDefault(); updateState({ layers: state.layers.filter((item) => item.id !== layer.id) }); }}><Trash2 /></button></span></summary>
         <div className="vector-layer-settings">
           <label>Treatment<select value={definition.id} onChange={(event) => updateLayer(layer.id, { algorithmId: event.target.value, algorithmSettings: algorithmDefaults(event.target.value) })}>{VECTOR_ALGORITHMS.map((algorithm) => <option value={algorithm.id} key={algorithm.id}>{algorithm.name}</option>)}</select></label>
-          {definition.controls.map((control) => control.type === 'number' ? <label key={control.key}>{control.label}<input type="number" min={control.min} max={control.max} step={control.step} value={Number(settings[control.key])} onChange={(event) => updateLayer(layer.id, { algorithmSettings: { ...settings, [control.key]: Number(event.target.value) } })} /></label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(settings[control.key])} onChange={(event) => updateLayer(layer.id, { algorithmSettings: { ...settings, [control.key]: event.target.value } })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label> : <LayerRange key={control.key} label={control.label} value={Number(settings[control.key])} min={control.min ?? 0} max={control.max ?? 100} step={control.step ?? 1} unit={control.unit} onChange={(value) => updateLayer(layer.id, { algorithmSettings: { ...settings, [control.key]: value } })} />)}
+          {definition.controls.map((control) => control.type === 'number' ? <label key={control.key}>{control.label}<NumberInput min={control.min} max={control.max} step={control.step} value={Number(settings[control.key])} onValueChange={nextValue => updateLayer(layer.id, { algorithmSettings: { ...settings, [control.key]: nextValue } })} /></label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(settings[control.key])} onChange={(event) => updateLayer(layer.id, { algorithmSettings: { ...settings, [control.key]: event.target.value } })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label> : <LayerRange key={control.key} label={control.label} value={Number(settings[control.key])} min={control.min ?? 0} max={control.max ?? 100} step={control.step ?? 1} unit={control.unit} onChange={(value) => updateLayer(layer.id, { algorithmSettings: { ...settings, [control.key]: value } })} />)}
           <label>Tool pass<select value={layer.passId} onChange={(event) => updateLayer(layer.id, { passId: event.target.value })}>{state.passes.map((pass) => <option value={pass.id} key={pass.id}>{pass.name} · {state.pens.find((pen) => pen.id === pass.penId)?.name}</option>)}</select></label>
           {definition.id === 'vector.crosshatch' && <label>Second hatch pass<select value={layer.secondaryPassId ?? layer.passId} onChange={(event) => updateLayer(layer.id, { secondaryPassId: event.target.value })}>{state.passes.map((pass) => <option value={pass.id} key={pass.id}>{pass.name} · {state.pens.find((pen) => pen.id === pass.penId)?.name}</option>)}</select></label>}
         </div>

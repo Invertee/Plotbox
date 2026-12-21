@@ -15,7 +15,7 @@
 //   drawland afghan-rug -o afghanistan.svg
 
 title("Afghan Rug")
-output({
+output(region || {
   width: "24in",
   height: "18in",
   scale: "1:2600000",
@@ -74,7 +74,7 @@ const CUT = false
 const spaced = (s) => s.split("").join(" ")
 
 // The carpet border: its outer and inner edges, in mm from the sheet's edge.
-const RUG = { outer: 15, inner: 27 }
+const RUG = region ? { outer: 1, inner: 13 } : { outer: 15, inner: 27 }
 const W = page.width
 const H = page.height
 /** The rectangle `d` mm in from the sheet's edge. @param {number} d */
@@ -105,13 +105,13 @@ const BOLD = 0.3
 
 // ── 2. GEOMETRY ─────────────────────────────────────────────────────────
 
-const afg = areas.polygons(features.where(features.geojson(DATA.countries), { ADM0_A3: "AFG" }))
+const afg = region ? plate : areas.polygons(features.where(features.geojson(DATA.countries), { ADM0_A3: "AFG" }))
 const inset = areas.grow(afg, `-${INSET}`)
 const land = areas.grow(inset, "-1.2mm")
-const lakes = areas.intersect(areas.polygons(features.tiles("lakes")), land)
+const lakes = areas.intersect(areas.polygons(features.tiles(region ? "water" : "lakes")), land)
 const rivers = lines.clip(lines.of(features.tiles("rivers")), land)
 // The border rivers, where they run along the outside of the border line.
-const borderRivers = lines.clip(
+const borderRivers = region ? lines.clip(lines.of(features.tiles("waterway:stream,canal")), land) : lines.clip(
   lines.clip(lines.of(features.where(features.geojson(DATA.rivers), { name: BORDER_RIVERS })), areas.grow(afg, 5)),
   areas.grow(inset, 0.8),
   { invert: true },
@@ -211,6 +211,23 @@ for (const [x, y] of [[RUG.outer, RUG.outer], [W - RUG.inner, RUG.outer], [RUG.o
 }
 
 // The land's names.
+if (region) {
+  const named = modules.labels({ from: features.tiles("place:city,town,village,suburb,quarter,neighbourhood"), in: land, size: 2, padding: 1, marker: 0.6 })
+  draw({ id: "names", from: named.lines, stroke: pen(INK.dark) })
+  draw({ id: "city_dots", from: lines.rings(named.dots), stroke: pen(INK.red) })
+  draw({ id: "roads", from: lines.clip(lines.of(features.tiles("roads")), land), stroke: pen(INK.umber) })
+  compose.mask({ from: areas.grow(named.area, 0.5), occludes: ["roads", "dots_low", "dots_high", "ridges_mid", "ridges"] })
+}
+const mapIds = [
+  draw({ id: "dots_low", from: lines.clip(stipple, areas.union(high, sand, ice), { invert: true }), stroke: pen(INK.sand) }),
+  draw({ id: "dots_high", from: lines.clip(lines.clip(stipple, high), ice, { invert: true }), stroke: pen(INK.umber) }),
+  draw({ id: "dunes", from: fills.fill({ in: sand, pattern: "dunes", spacing: DUNES.spacing }), stroke: pen(INK.sand) }),
+  draw({ id: "ridges_mid", from: lines.clip(midRidges, ice, { invert: true }), stroke: pen(INK.umber) }),
+  draw({ id: "ridges", from: lines.clip(ridges, ice, { invert: true }), stroke: pen(INK.dark) }),
+  draw({ id: "rivers", from: lines.join(rivers, borderRivers), stroke: pen(INK.water) }),
+  draw({ id: "lakes", from: lines.rings(lakes), stroke: pen(INK.water) }),
+]
+if (!region) {
 const terrainSpecs = TERRAIN.map(([text, lat, lng, size, rotate, ink, font]) => ({ ink, spec: /** @type {TextSpec} */ ({ at: { lat, lng }, text, size: `${size}mm`, rotate, font }) }))
 
 // Jalalabad, by hand.
@@ -294,15 +311,6 @@ const bar = lines.join(
 // ── 4. DRAW ─────────────────────────────────────────────────────────────
 
 const clear = areas.union(areas.grow(named.area, 3.2), areas.grow(jalArea, 3.2), areas.grow(kabArea, 3.5), areas.grow(terrainArea, 2.2))
-const mapIds = [
-  draw({ id: "dots_low", from: lines.clip(stipple, areas.union(high, sand, ice), { invert: true }), stroke: pen(INK.sand) }),
-  draw({ id: "dots_high", from: lines.clip(lines.clip(stipple, high), ice, { invert: true }), stroke: pen(INK.umber) }),
-  draw({ id: "dunes", from: fills.fill({ in: sand, pattern: "dunes", spacing: DUNES.spacing }), stroke: pen(INK.sand) }),
-  draw({ id: "ridges_mid", from: lines.clip(midRidges, ice, { invert: true }), stroke: pen(INK.umber) }),
-  draw({ id: "ridges", from: lines.clip(ridges, ice, { invert: true }), stroke: pen(INK.dark) }),
-  draw({ id: "rivers", from: lines.join(rivers, borderRivers), stroke: pen(INK.water) }),
-  draw({ id: "lakes", from: lines.rings(lakes), stroke: pen(INK.water) }),
-]
 // The national border, drawn twice for weight: the heaviest line on the map after the frame.
 draw({ id: "border", from: lines.join(lines.rings(inset), lines.rings(areas.grow(inset, -BOLD))), stroke: pen(INK.dark) })
 terrainSpecs.forEach((t, i) => draw({ id: `terrain_${i}`, from: lines.text(t.spec), stroke: pen(INK[t.ink]) }))
@@ -314,6 +322,8 @@ draw({ id: "names", from: lines.join(named.lines, lines.text(jalSpec), lines.tex
 draw({ id: "title", from: lines.join(titleWords, title2, rule), stroke: pen(INK.dark) })
 draw({ id: "scale_bar_red", from: lines.join(...barRed.map((b) => fills.fill({ in: b, pattern: "lines", spacing: "0.5mm", angle: 0 }))), stroke: pen(INK.red) })
 draw({ id: "scale_bar", from: bar, stroke: pen(INK.dark) })
+compose.mask({ name: "clear", from: clear, occludes: mapIds })
+}
 // The carpet border: rules and outlines in the dark pen, the zigzag in
 // umber, the hearts of the lozenges and the corner stars in red, dots in sand.
 draw({ id: "rug_rules", from: lines.join(lines.rings(plate), lines.rings(inRect(RUG.outer)), lines.rings(inRect(RUG.outer - 0.4)), ...cornerSquares.map((q) => lines.rings(q))), stroke: pen(INK.dark) })
@@ -325,8 +335,7 @@ if (CUT) draw({ id: "cut", from: lines.rings(afg), stroke: pen("#d03030") })
 
 // ── 5. MASKS & PLOTTER ORDER ────────────────────────────────────────────
 
-compose.mask({ name: "clear", from: clear, occludes: mapIds })
 compose.filter(["ridges", "ridges_mid"], { minLength: "1mm" })
 compose.simplify(["ridges", "ridges_mid"], "0.05mm")
-compose.linemerge(["ridges", "ridges_mid", "rivers", "border", "names", "title"])
+compose.linemerge(["ridges", "ridges_mid", "rivers", "names", ...(region ? [] : ["border", "title"])])
 compose.linesort()

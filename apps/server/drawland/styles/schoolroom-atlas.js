@@ -1,5 +1,5 @@
 title("Schoolroom atlas")
-output({
+output(region || {
   width: "297mm",
   height: "210mm",
   scale: "1:750000",   // terrain 223 × 158 km
@@ -29,8 +29,8 @@ output({
 // `world`); only the title is written by hand.
 
 // ── The plate ───────────────────────────────────────────────────────────
-const TITLE = "CAPE COD AND THE ISLANDS"
-const SUBTITLE = "Massachusetts · physical"
+const TITLE = region ? world.center.lat.toFixed(3) + "°, " + world.center.lng.toFixed(3) + "°" : "CAPE COD AND THE ISLANDS"
+const SUBTITLE = region ? "Physical map" : "Massachusetts · physical"
 const PLATE_NO = "Plate 14"
 const INK_FRAME = "#2a2420"
 
@@ -49,7 +49,7 @@ const MAP = { x0: k(17), y0: k(27), x1: PAGE.w - k(17), y1: PAGE.h - k(32) }
 // the map — 30′ on the 1:750 000 plate, 2′ on a 1:50 000 town — and each
 // step has its keys, a few to a step.
 const LINES = settings.lines
-const STEPS = [[1, 0.25], [2, 0.5], [5, 1], [10, 2], [15, 5], [20, 5], [30, 10], [60, 10], [120, 30], [300, 60], [600, 120], [1200, 300]]
+const STEPS = [[0.05, 0.01], [0.1, 0.025], [0.25, 0.05], [0.5, 0.1], [1, 0.25], [2, 0.5], [5, 1], [10, 2], [15, 5], [20, 5], [30, 10], [60, 10], [120, 30], [300, 60], [600, 120], [1200, 300]]
 /** Minutes of latitude the map spans: its corners read back to the ground, at any bearing. */
 /** @type {[number, number][]} */
 const plateCorners = [[MAP.x0, MAP.y0], [MAP.x1, MAP.y0], [MAP.x1, MAP.y1], [MAP.x0, MAP.y1]]

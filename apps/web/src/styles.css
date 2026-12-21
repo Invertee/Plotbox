@@ -360,8 +360,6 @@ input[type=range] { height: 4px; padding: 0; accent-color: var(--green); }
 .canvas-toolbar .preview-quality select:focus { outline: 1px solid #8ca28e; }
 .render-status { height: 30px; background: #252a25; color: #c7cbc5; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; font: 9px DM Mono, monospace; position: relative; }
 .render-status.failed { color: #ffad9f; }
-.progress-track { position: absolute; height: 2px; top: 0; left: 0; right: 0; background: #3e443f; }
-.progress-track span { display: block; height: 100%; background: var(--green-bright); transition: width .1s; }
 .loading-screen { height: 100vh; display: grid; place-content: center; justify-items: center; gap: 15px; color: var(--muted); }
 
 .drawer-backdrop { place-items: stretch end; }
@@ -377,14 +375,6 @@ input[type=range] { height: 4px; padding: 0; accent-color: var(--green); }
 .export-summary { background: #e9efe6; padding: 13px; border-radius: 6px; }
 .export-summary strong, .export-summary span { display: block; }
 .export-summary span { font-size: 10px; color: var(--muted); margin-top: 3px; }
-.export-progress { border: 1px solid #c9d5c7; background: #f0f5ed; padding: 13px; border-radius: 6px; }
-.export-progress.failed { border-color: #e3b8ae; background: #fff0ec; color: #9d3025; }
-.export-progress > div:first-child { display: flex; justify-content: space-between; gap: 12px; font-size: 11px; }
-.export-progress > div:first-child span { flex: none; font: 10px DM Mono, monospace; }
-.export-progress small { display: block; margin-top: 8px; color: var(--muted); font-size: 9px; }
-.export-progress-track { height: 6px; margin-top: 9px; overflow: hidden; border-radius: 999px; background: #d9dfd5; }
-.export-progress-track span { display: block; height: 100%; border-radius: inherit; background: var(--green); transition: width .15s ease; }
-.export-progress.failed .export-progress-track span { background: #b74a3d; }
 .gcode-console { margin: 0 -24px; background: #202520; }
 .gcode-console-toggle { width: 100%; min-height: 36px; padding: 0 24px; border: 0; border-top: 1px solid #394039; background: #292f29; color: #c8d6c5; display: flex; align-items: center; justify-content: space-between; cursor: pointer; font: 9px DM Mono, monospace; }
 .gcode-console-toggle:hover { background: #303730; }
@@ -464,12 +454,30 @@ input[type=range] { height: 4px; padding: 0; accent-color: var(--green); }
 
 .drawland-settings summary { cursor: pointer; font-weight: 600; }
 .drawland-settings .stack { padding-top: 12px; }
-.drawland-progress {
+.render-progress {
   position: fixed; z-index: 2000; top: 18px; left: 50%; transform: translateX(-50%);
   width: min(430px, 94vw); padding: 14px 16px; background: #fffefa; color: #222b28;
   border: 1px solid #34463d; border-radius: 8px; box-shadow: 0 12px 36px #15261c33;
   font: 12px/1.6 ui-monospace, Consolas, monospace; overflow-wrap: anywhere;
 }
-.drawland-progress header, .drawland-progress footer { display: flex; justify-content: space-between; align-items: center; }
-.drawland-progress progress { width: 100%; height: 6px; accent-color: #347350; margin: 10px 0; }
-.drawland-progress footer { margin-top: 6px; color: #246041; }
+.render-progress header, .render-progress footer { display: flex; justify-content: space-between; align-items: center; }
+.render-progress progress { width: 100%; height: 6px; accent-color: #347350; margin: 10px 0; }
+.render-progress footer { margin-top: 6px; color: #246041; }
+
+.drawland-script { min-width: 0; }
+.script-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.script-actions .button { padding: 5px 7px; font-size: 12px; }
+.script-actions .primary { margin-left: auto; }
+.script-source { display: grid; grid-template-columns: auto minmax(0, 1fr); height: 215px; background: white; border: 1px solid #c7cec8; border-radius: 5px; overflow: hidden; }
+.script-source pre, .script-source textarea { margin: 0; min-height: 0; font: 12px/19px Consolas, monospace; padding: 7px; border: none; border-radius: 0; }
+.script-source pre { color: #68766c; text-align: right; background: #f2f4f0; overflow: hidden; padding-bottom: 28px; }
+.script-source textarea { width: 100%; height: 100%; resize: none; color: #132d41; white-space: pre; }
+.script-dialog { width: min(980px, 95vw); border-radius: 9px; border: 1px solid #aab5ab; }
+.script-dialog::backdrop { background: #17261c55; }
+.script-dialog .script-source { height: 65vh; }
+.script-dialog .script-source :is(textarea, pre) { font-size: 14px; line-height: 21px; }
+
+.render-progress header > div, .render-progress footer > span:last-child { flex-shrink: 0; white-space: nowrap; }
+.render-progress footer { gap: 12px; }
+
+.retry-render { background: transparent; color: white; border: 0; text-decoration: underline; cursor: pointer; }

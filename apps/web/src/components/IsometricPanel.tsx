@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import { useEffect, useState } from 'react';
 import { DEFAULT_ISOMETRIC, isometricLayers, type IsometricGlyph, type IsometricSettings, type ProjectState } from '@plotter/core';
 import { ISOMETRIC_ALGORITHMS } from '@plotter/algorithms';
@@ -46,7 +47,7 @@ export function IsometricPanel({ state, updateState, onRedraw }: { state: Projec
   const glyphs = state.isometricGlyphs ?? [];
   const colours = glyphColours(glyphs);
   const categories = [...new Map(glyphs.map(g => [g.categoryId ?? '', g.categoryName ?? 'Uncategorised'])).entries()];
-  const number = (key: keyof IsometricSettings, label: string, min: number, max: number, step = 1) => <label>{label}<input type="number" min={min} max={max} step={step} value={Number(s[key])} onChange={e => update({ [key]: Math.max(min, Math.min(max, Number(e.target.value))) })} /></label>;
+  const number = (key: keyof IsometricSettings, label: string, min: number, max: number, step = 1) => <label>{label}<NumberInput min={min} max={max} step={step} value={Number(s[key])} onValueChange={nextValue => update({ [key]: Math.max(min, Math.min(max, nextValue)) })} /></label>;
   const groups = (key: 'buildingCategories' | 'roadCategories', role: 'building' | 'road') => <fieldset className="iso-categories"><legend>{role === 'building' ? 'City & park districts' : 'Road collection'}</legend>
     <p className="panel-copy">{role === 'building' ? 'No selection uses all buildings, with green spaces mixed into each block. Select only Parks & green spaces for a park-only layout.' : 'No selection uses all road groups. Tree-lined avenues add the leafy collection along selected streets.'}</p>
     {categories.filter(([id]) => glyphs.some(g => (g.categoryId ?? '') === id && (role === 'building' ? g.role === 'building' || g.terrain === 'park' : g.role.startsWith('road-')))).map(([id, name]) => <label className="check-field" key={id}><input type="checkbox" checked={s[key].includes(id)} onChange={e => update({ [key]: e.target.checked ? [...s[key], id] : s[key].filter(value => value !== id) })} />{name}</label>)}

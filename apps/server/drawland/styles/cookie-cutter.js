@@ -9,7 +9,7 @@
 //   drawland cookie-cutter -o state-cut.svg
 
 title("Cookie cutter · boolean cut")
-output({
+output(region || {
   width: "4in",
   height: "6in",
   scale: "1:10500000",
@@ -23,7 +23,7 @@ output({
 
 // ── 1. PARAMETERS & STYLE PALETTE ───────────────────────────────────────
 
-const STATE = "California"
+const STATE = region ? world.center.lat.toFixed(3) + "°, " + world.center.lng.toFixed(3) + "°" : "California"
 const STATES = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_1_states_provinces_lakes.geojson"
 
 // One pen for everything.
@@ -35,7 +35,7 @@ const INK = "#1b1b1b"
 // Across the Sierra, not along it: the belts read as steps, not stripes.
 /** @type {FillStyle} */
 const PATTERN = { pattern: "lines", angle: settings.angle }
-const BELTS = [
+const BELTS = region ? [0, 25, 50, 100, 200, 400, 800, 1600].map((from, i) => ({ from: i ? from : -500, spacing: 3.2 * Math.pow(0.73, i) })) : [
   { from: -100, spacing: 3.2 },
   { from: 200, spacing: 2.2 },
   { from: 600, spacing: 1.6 },
@@ -58,12 +58,12 @@ const FONT = "futural"
 // Name and key in page millimetres, where the state leaves the card free
 // (laid out for California; move them for another state).
 /** @type {ShapeAt} */
-const NAME_AT = ["50%", 141]
-const KEY = { x: 64, top: 26, step: 5.2, swatch: 3.6 }
+const NAME_AT = ["50%", page.height - 5]
+const KEY = { x: region ? page.width - 15 : 64, top: region ? 8 : 26, step: 5.2, swatch: 3.6 }
 
 // ── 2. FEATURE EXTRACTION & GEOMETRY PIPELINE ───────────────────────────
 
-const state = areas.polygons(features.where(features.geojson(STATES), { name: STATE }))
+const state = region ? areas.difference(areas.shape({ at: [(page.width - 18) / 2, (page.height - 8) / 2], rect: [page.width - 24, page.height - 14] }), areas.union(engine.ocean(), areas.polygons(features.tiles("water")))) : areas.polygons(features.where(features.geojson(STATES), { name: STATE }))
 // The relief stops at the border's inner line.
 const inner = areas.grow(state, `-${DOUBLE}`)
 // The belts, each the land between its height and the next belt's.

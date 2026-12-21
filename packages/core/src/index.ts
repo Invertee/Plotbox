@@ -252,6 +252,8 @@ import type { DrawlandStyle, DrawlandValues } from './drawland';
 export * from './drawland';
 
 export interface DrawlandRequest {
+  original?: boolean;
+  script?: string;
   style: DrawlandStyle;
   settings?: DrawlandValues;
   spacingMm?: number;
@@ -264,6 +266,9 @@ export interface DrawlandRequest {
 }
 
 export interface MapSettings {
+  drawlandOriginal?: boolean;
+  drawlandScript?: string;
+  drawlandCustom?: boolean;
   drawlandSettings?: Partial<Record<DrawlandStyle, DrawlandValues>>;
   drawlandStyle?: DrawlandRequest['style'];
   drawlandSpacingMm?: number;

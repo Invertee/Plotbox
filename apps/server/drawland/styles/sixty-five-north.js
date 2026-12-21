@@ -12,7 +12,7 @@ title("65°N 18°W")
 // The page's own place only says where the card sits on the map (over
 // Iceland, its four corners inside it): the page draws no map of its own,
 // each view has its own place and scale.
-output({
+output(region || {
   width: "6in",
   height: "4in",
   scale: "1:4000000",
@@ -25,7 +25,7 @@ output({
 
 // ── 1. PARAMETERS & STYLE PALETTE ───────────────────────────────────────
 
-const PAGE = { w: 152.4, h: 101.6 }
+const PAGE = { w: page.width, h: page.height }
 const MARGIN = settings.margin
 const GUTTER = settings.gutter
 const STYLE = "city-grain"
@@ -33,7 +33,7 @@ const STYLE = "city-grain"
 // The four corners: top-left, top-right, bottom-left, bottom-right.
 // City, fjord, crater, ice. Each its own pen, riso-print colours: the view,
 // its frame and its tab.
-const SPOTS = [
+const SPOTS = region ? ["#765ba7", "#0078bf", "#ff6c2f", "#00838a"].map(ink => ({ ink })) : [
   { id: "reykjavik", lat: 64.1440, lng: -21.9340, scale: "1:9000", ink: "#765ba7" },
   { id: "seydisfjordur", lat: 65.2800, lng: -13.9300, scale: "1:110000", ink: "#0078bf" },
   { id: "hverfjall", lat: 65.6050, lng: -16.8730, scale: "1:32000", ink: "#ff6c2f" },
@@ -41,15 +41,15 @@ const SPOTS = [
 ]
 
 // The name of the card is where it is: the island's middle, in whole degrees.
-const NAME = "65°N 18°W"
+const NAME = region ? world.center.lat.toFixed(3) + "° " + world.center.lng.toFixed(3) + "°" : "65°N 18°W"
 /** @param {number} weight @returns {GoogleFont} */
 const mono = (weight) => ({ origin: "google", family: "Space Mono", weight })
 // Sizes are the capitals' height; `ADVANCE` is the face's step from one
 // letter to the next, in those heights, so a line's length is known before
 // it is set: the title spans the card less a margin, a tab fits its text.
 const ADVANCE = 1.15
-const TITLE = { font: mono(700), size: 13.5 }
-const TAB = { font: mono(700), size: 1.8, pad: 1.4 }
+const TITLE = { font: mono(700), size: region ? Math.min(13.5, (PAGE.w - 2 * MARGIN) / NAME.length / ADVANCE) : 13.5 }
+const TAB = { font: mono(700), size: Math.min(1.8, (PAGE.w - 2 * MARGIN) / 55), pad: 1.4 }
 
 // One width for every pen. Heavier lines are doubled, not widened; letters
 // are filled with diagonal lines, never a thicker stroke. The coordinates
@@ -75,7 +75,11 @@ const cells = SPOTS.map((s, i) => {
   const bottom = i >= 2
   const x = MARGIN + (right ? cellW + GUTTER : 0)
   const y = MARGIN + (bottom ? cellH + GUTTER : 0)
-  const id = view({ id: s.id, at: [x, y], size: [cellW, cellH], lat: s.lat, lng: s.lng, scale: s.scale, ink: s.ink }, STYLE)
+  if (region) {
+    const centre = page.toWorld([x + cellW / 2, y + cellH / 2])
+    s = { ...centre, id: ["nw", "ne", "sw", "se"][i], ink: s.ink, scale: region.scale }
+  }
+  const id = view({ id: s.id, at: [x, y], size: [cellW, cellH], lat: s.lat, lng: s.lng, scale: s.scale, bearing: region ? region.bearing : 0, ink: s.ink }, STYLE)
   return { ...s, id, x, y, right, bottom }
 })
 

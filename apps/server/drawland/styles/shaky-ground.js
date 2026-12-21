@@ -8,7 +8,7 @@
 //   drawland shaky-ground -o earthquakes.svg
 
 title("Shaky ground · live data")
-output({
+output(region || {
   width: "11in",
   height: "7in",
   scale: "1:140000000",
@@ -80,9 +80,9 @@ const graticule = features.geojson({
 })
 
 const earth = page.frame
-const land = areas.intersect(areas.polygons(features.geojson(DATA.countries)), earth)
+const land = region ? areas.difference(earth, areas.union(engine.ocean(), areas.polygons(features.tiles("water")))) : areas.intersect(areas.polygons(features.geojson(DATA.countries)), earth)
 const sea = areas.difference(earth, land)
-const borders = lines.clip(lines.dedupe(lines.segments(features.geojson(DATA.countries))), areas.grow(land, "-0.05mm"))
+const borders = region ? lines.of(features.tiles("roads")) : lines.clip(lines.dedupe(lines.segments(features.geojson(DATA.countries))), areas.grow(land, "-0.05mm"))
 const plates = lines.clip(lines.of(features.geojson(DATA.plates)), earth)
 
 const quakes = features.geojson(DATA.quakes)
@@ -109,8 +109,8 @@ const named = modules.labels({
 })
 
 // ── Legend and title, in page millimetres (laid out for 11 × 7 in) ───────
-const W = 279.4
-const H = 177.8
+const W = page.width
+const H = page.height
 const PAD = 6.35
 const LEG_Y = H - 17
 // White bands the map stops at: the title on top, the legend below.
@@ -123,12 +123,12 @@ const bands = areas.union(band(TITLE_BAND), band(LEGEND_BAND))
 const mapIds = []
 const legend = []
 MAG.forEach((m, i) => {
-  const x = 26 + i * 15
+  const x = (26 + i * 15) * W / 279.4
   legend.push({ area: areas.shape({ at: [x, LEG_Y], circle: m.r }), color: INK.text })
   legend.push({ text: lines.text({ at: [x, LEG_Y + 6], text: `${m.min}${i === MAG.length - 1 ? "+" : ""}`, size: "1.6mm", font: FONT }) })
 })
 DEPTH.forEach((d, i) => {
-  const x = 112 + i * 24
+  const x = (112 + i * 24) * W / 279.4
   legend.push({ area: areas.shape({ at: [x - 7, LEG_Y], circle: "0.85mm" }), color: d.color })
   legend.push({ text: lines.text({ at: [x + 3, LEG_Y], text: d.label, size: "1.6mm", font: FONT }) })
 })
@@ -151,16 +151,16 @@ for (const { m, d, area } of cells) {
 }
 mapIds.push(draw({ id: "magnitudes", from: named.lines, stroke: { color: INK.text, width: 0.18 } }))
 
-draw({ id: "title", from: lines.text({ at: [W / 2, (TITLE_BAND[0] + TITLE_BAND[1]) / 2], text: "EARTHQUAKES OF THE LAST 30 DAYS · MAGNITUDE 4.5 AND ABOVE", size: "3.2mm", font: FONT }), stroke: { color: INK.text, width: 0.3 } })
+draw({ id: "title", from: lines.text({ at: [W / 2, (TITLE_BAND[0] + TITLE_BAND[1]) / 2], text: "EARTHQUAKES OF THE LAST 30 DAYS · MAGNITUDE 4.5 AND ABOVE", size: Math.min(3.2, W / 60), font: FONT }), stroke: { color: INK.text, width: 0.3 } })
 legend.forEach((l, i) => {
   if (l.area) draw({ id: `legend_dot_${i}`, from: fills.fill({ in: l.area, ...FILL_DOT }), stroke: { color: l.color, width: 0.2 } })
   else draw({ id: `legend_text_${i}`, from: l.text, stroke: { color: INK.text, width: 0.18 } })
 })
-draw({ id: "legend_heads", from: lines.text({ at: [48, LEG_Y - 5], text: "MAGNITUDE", size: "1.5mm", font: FONT }), stroke: { color: INK.text, width: 0.18 } })
-draw({ id: "legend_depth", from: lines.text({ at: [129, LEG_Y - 5], text: "DEPTH", size: "1.5mm", font: FONT }), stroke: { color: INK.text, width: 0.18 } })
-draw({ id: "legend_plates", from: lines.shape({ at: [196, LEG_Y], points: [[-7, 0], [7, 0]], closed: false }), stroke: { style: "dash", dash: "1.2mm", gap: "0.5mm", color: INK.plates, width: 0.25 } })
-draw({ id: "legend_plates_text", from: lines.text({ at: [218, LEG_Y], text: "plate boundaries", size: "1.6mm", font: FONT }), stroke: { color: INK.text, width: 0.18 } })
-draw({ id: "credits", from: lines.text({ at: [W / 2, H - PAD - 2.5], text: "USGS live feed · Natural Earth · plate boundaries after Bird (2003)", size: "1.2mm", font: FONT }), stroke: { color: INK.coast, width: 0.15 } })
+draw({ id: "legend_heads", from: lines.text({ at: [48 * W / 279.4, LEG_Y - 5], text: "MAGNITUDE", size: "1.5mm", font: FONT }), stroke: { color: INK.text, width: 0.18 } })
+draw({ id: "legend_depth", from: lines.text({ at: [129 * W / 279.4, LEG_Y - 5], text: "DEPTH", size: "1.5mm", font: FONT }), stroke: { color: INK.text, width: 0.18 } })
+draw({ id: "legend_plates", from: lines.shape({ at: [196 * W / 279.4, LEG_Y], points: [[-7, 0], [7, 0]], closed: false }), stroke: { style: "dash", dash: "1.2mm", gap: "0.5mm", color: INK.plates, width: 0.25 } })
+draw({ id: "legend_plates_text", from: lines.text({ at: [218 * W / 279.4, LEG_Y], text: "plate boundaries", size: "1.6mm", font: FONT }), stroke: { color: INK.text, width: 0.18 } })
+draw({ id: "credits", from: lines.text({ at: [W / 2, H - PAD - 2.5], text: "USGS · plate boundaries after Bird (2003)", size: "1.2mm", font: FONT }), stroke: { color: INK.coast, width: 0.15 } })
 
 // ── 4. OCCLUSION MASKS & LAYER ORDER ────────────────────────────────────
 

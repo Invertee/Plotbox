@@ -1,3 +1,4 @@
+import { NumberInput } from './NumberInput';
 import { RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { linearBlockSections, linearMosaicTileStyle, linearMosaicOverrides, linearMosaicAutomaticPassId, buildLinearMosaic, type LinearMosaicOverride } from '@plotter/algorithms';
@@ -19,13 +20,13 @@ export function LinearBlocksPanel({ settings, onChange, ...imageContext }: { set
   return <div className="source-placement">
     {layout}
     <p className="panel-copy">Lines fold at each breakpoint. Darker image tones widen the blocks or waves. Spacing is measured across the sheet; width is limited to keep the requested gap at every angle.</p>
-    <label>Sections<input type="number" min={1} max={12} step={1} value={count} onChange={event => change({ sectionCount: Math.max(1, Math.min(12, Math.round(Number(event.target.value)) || 1)), breakpoints: '', sectionAngles: '' })} /></label>
+    <label>Sections<NumberInput min={1} max={12} step={1} value={count} onValueChange={nextValue => change({ sectionCount: Math.max(1, Math.min(12, Math.round(nextValue) || 1)), breakpoints: '', sectionAngles: '' })} /></label>
     <label>Section angles<select value={mode} onChange={event => change({ angleMode: event.target.value, ...(event.target.value === 'custom' ? { sectionAngles: angles.join(',') } : {}) })}><option value="alternating">Alternating</option><option value="same">Same angle</option><option value="random">Randomised</option><option value="custom">Individual angles</option></select></label>
     {mode !== 'custom' && <label className="range-field"><span><span>Base angle</span><output>{Number(settings.angle ?? -18)}°</output></span><input type="range" min={-75} max={75} step={1} value={Number(settings.angle ?? -18)} onChange={event => change({ angle: Number(event.target.value) })} /></label>}
     {mode === 'random' && <>
       <label className="range-field"><span><span>Random angle variation</span><output>±{Number(settings.angleVariation ?? 25)}°</output></span><input type="range" min={0} max={75} step={1} value={Number(settings.angleVariation ?? 25)} onChange={event => change({ angleVariation: Number(event.target.value) })} /></label>
       <p className="panel-copy">Adds variation around alternating base angles. Zero keeps the regular folds; higher values make the image more dynamic. Angles stay within ±75°.</p>
-      <div className="field-row compact"><label>Angle seed<input type="number" min={1} max={999999} step={1} value={Number(settings.seed ?? 482923)} onChange={event => change({ seed: Number(event.target.value) })} /></label><button className="button quiet" onClick={() => change({ seed: Math.floor(Math.random() * 999999) + 1 })}><RefreshCw size={15} /> New angles</button></div>
+      <div className="field-row compact"><label>Angle seed<NumberInput min={1} max={999999} step={1} value={Number(settings.seed ?? 482923)} onValueChange={nextValue => change({ seed: nextValue })} /></label><button className="button quiet" onClick={() => change({ seed: Math.floor(Math.random() * 999999) + 1 })}><RefreshCw size={15} /> New angles</button></div>
     </>}
     {count > 1 && <>
       <p className="panel-copy">Breakpoint positions are percentages of the visible image, measured from the {horizontal ? 'top' : 'left'}.</p>
@@ -33,9 +34,9 @@ export function LinearBlocksPanel({ settings, onChange, ...imageContext }: { set
         const next = breaks.slice(1, -1);
         next[index] = Number(event.target.value);
         change({ breakpoints: next.join(',') });
-      }} /><input type="number" aria-label={`Breakpoint ${index + 1} position`} min={breaks[index]! + 0.5} max={breaks[index + 2]! - 0.5} step={0.1} value={Number(position.toFixed(2))} onChange={event => {
+      }} /><NumberInput aria-label={`Breakpoint ${index + 1} position`} min={breaks[index]! + 0.5} max={breaks[index + 2]! - 0.5} step={0.1} value={Number(position.toFixed(2))} onValueChange={nextValue => {
         const next = breaks.slice(1, -1);
-        next[index] = Math.max(breaks[index]! + 0.5, Math.min(breaks[index + 2]! - 0.5, Number(event.target.value)));
+        next[index] = Math.max(breaks[index]! + 0.5, Math.min(breaks[index + 2]! - 0.5, nextValue));
         change({ breakpoints: next.join(',') });
       }} /></label>)}
       <button className="button quiet full" onClick={() => change({ breakpoints: '' })}>Space breakpoints evenly</button>
@@ -103,21 +104,21 @@ function LinearMosaicPanel({ settings, onChange, canvas, placement, sourceImage,
       <Slider label="Gap between shapes" value={Number(settings.shapeGap ?? 0.6)} min={0} max={5} step={0.1} unit=" mm" onChange={value => change({ shapeGap: value })} />
       {map && <p className="panel-copy">{map.tiles.length} sections, including partial shapes at the image edges.</p>}
     </> : <>
-    <label>Mosaic tiles<input type="number" min={2} max={100} step={1} value={count} onChange={event => change({ mosaicCount: Math.max(2, Math.min(100, Math.round(Number(event.target.value)) || 2)) })} /></label>
+    <label>Mosaic tiles<NumberInput min={2} max={100} step={1} value={count} onValueChange={nextValue => change({ mosaicCount: Math.max(2, Math.min(100, Math.round(nextValue) || 2)) })} /></label>
     <Slider label="Tile irregularity" value={Number(settings.mosaicIrregularity ?? 0.85) * 100} min={0} max={100} step={5} unit="%" onChange={value => change({ mosaicIrregularity: value / 100 })} />
     <Slider label="Gap between tiles" value={Number(settings.mosaicGap ?? 0.4)} min={0} max={5} step={0.1} unit=" mm" onChange={value => change({ mosaicGap: value })} />
-    <div className="field-row compact"><label>Tile layout seed<input type="number" min={1} max={999999} step={1} value={Number(settings.mosaicSeed ?? 82311)} onChange={event => change({ mosaicSeed: Number(event.target.value) })} /></label><button className="button quiet" onClick={() => change({ mosaicSeed: newSeed() })}><RefreshCw size={15} /> New tiles</button></div>
+    <div className="field-row compact"><label>Tile layout seed<NumberInput min={1} max={999999} step={1} value={Number(settings.mosaicSeed ?? 82311)} onValueChange={nextValue => change({ mosaicSeed: nextValue })} /></label><button className="button quiet" onClick={() => change({ mosaicSeed: newSeed() })}><RefreshCw size={15} /> New tiles</button></div>
     </>}
     <label>Section pen assignment<select value={penMode} onChange={event => change({ mosaicPenMode: event.target.value })}><option value="default">Default pass</option><option value="alternating">Alternating passes</option><option value="random">Randomised passes</option></select></label>
     <p className="panel-copy">Alternating cycles through enabled passes in their Pens &amp; passes order. Randomised chooses a pass for each section. Right-click overrides stay pinned; choose Use automatic to return a section to the pattern.</p>
     {penMode !== 'default' && passes.filter(pass => pass.enabled).length < 2 && <p className="panel-copy">Enable at least two pen passes to see different colours across sections.</p>}
-    {penMode === 'random' && <div className="field-row compact"><label>Pen pattern seed<input type="number" min={1} max={999999} step={1} value={Number(settings.mosaicPenSeed ?? 579331)} onChange={event => change({ mosaicPenSeed: Number(event.target.value) })} /></label><button className="button quiet" onClick={() => change({ mosaicPenSeed: newSeed() })}><RefreshCw size={15} /> Shuffle pens</button></div>}
+    {penMode === 'random' && <div className="field-row compact"><label>Pen pattern seed<NumberInput min={1} max={999999} step={1} value={Number(settings.mosaicPenSeed ?? 579331)} onValueChange={nextValue => change({ mosaicPenSeed: nextValue })} /></label><button className="button quiet" onClick={() => change({ mosaicPenSeed: newSeed() })}><RefreshCw size={15} /> Shuffle pens</button></div>}
     <Slider label="Base angle" value={Number(settings.angle ?? -18)} min={-180} max={180} unit="°" onChange={value => change({ angle: value })} />
     <Slider label="Tile angle spread" value={Number(settings.mosaicAngleSpread ?? 180)} min={0} max={180} unit="°" onChange={value => change({ mosaicAngleSpread: value })} />
     <Slider label="Tile setting variation" value={Number(settings.mosaicVariation ?? 0.2) * 100} min={0} max={100} step={5} unit="%" onChange={value => change({ mosaicVariation: value / 100 })} />
     <p className="panel-copy">Zero variation uses shared spacing, frequency and width. Increase it for a patchwork of fine and bold marks. Angle spread controls direction separately; 180° uses the full range.</p>
     <label className="check-field"><input type="checkbox" checked={settings.mosaicMixStyles === true} onChange={event => change({ mosaicMixStyles: event.target.checked })} /> Mix blocks and waves across tiles</label>
-    <div className="field-row compact"><label>Line variation seed<input type="number" min={1} max={999999} step={1} value={Number(settings.seed ?? 482923)} onChange={event => change({ seed: Number(event.target.value) })} /></label><button className="button quiet" onClick={() => change({ seed: newSeed() })}><RefreshCw size={15} /> New variations</button></div>
+    <div className="field-row compact"><label>Line variation seed<NumberInput min={1} max={999999} step={1} value={Number(settings.seed ?? 482923)} onValueChange={nextValue => change({ seed: nextValue })} /></label><button className="button quiet" onClick={() => change({ seed: newSeed() })}><RefreshCw size={15} /> New variations</button></div>
     <details><summary>Individual tile settings</summary>
       <p className="panel-copy">Tiles are numbered from left to right, row by row. Overrides stay with the tile number when you regenerate the layout.</p>
       {map && <svg aria-label="Select a mosaic tile" viewBox={`${map.bounds.minX} ${map.bounds.minY} ${map.bounds.maxX - map.bounds.minX} ${map.bounds.maxY - map.bounds.minY}`} style={{ width: '100%', height: 220, display: 'block', margin: '10px 0' }}>

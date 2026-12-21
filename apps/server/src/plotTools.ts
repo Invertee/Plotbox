@@ -9,6 +9,8 @@ import type { FlatGeometryJs } from 'deoverlap';
 
 export function validMap(input: DrawlandRequest): boolean {
   if (!input || typeof input.style !== 'string' || !Object.hasOwn(DRAWLAND_STYLES, input.style)) return false;
+  if (input.original !== undefined && typeof input.original !== 'boolean') return false;
+  if (input.script !== undefined && (typeof input.script !== 'string' || !input.script.trim() || input.script.length > 64000)) return false;
   if (input.settings !== undefined) {
     if (!input.settings || typeof input.settings !== 'object' || Array.isArray(input.settings)) return false;
     for (const [key, value] of Object.entries(input.settings)) {
@@ -29,19 +31,20 @@ export function drawlandScript(input: DrawlandRequest) {
   if (!validMap(input)) throw new Error('Invalid map settings');
   const { latitude: lat, longitude: lng, scale, bearing, widthMm, heightMm, style } = input;
   const frame = { lat, lng, scale, bearing, width: widthMm, height: heightMm,
-    tileZoom: style === 'postcard' ? 14 : undefined };
+    tileZoom: !input.script && style === 'postcard' ? 14 : undefined };
+  if (input.script) return JSON.stringify({ source: input.script, region: frame });
   const settings = { ...drawlandDefaults(style), ...input.settings, spacing: input.spacingMm ?? 0.8 };
   const source = readFileSync(new URL(`../drawland/styles/${style}.js`, import.meta.url), 'utf8');
-  return `const settings = ${JSON.stringify(settings)}\n` +
+  return `const region = ${JSON.stringify(input.original ? null : frame)}\nconst settings = ${JSON.stringify(settings)}\n` +
     source.replace('output(frame)', `output(${JSON.stringify(frame)})`);
 }
 
 type Result = { svg: string } | { error: string };
 
-export function renderScript(script: string, signal: AbortSignal, progress: (line: string) => void) {
+export function renderScript(script: string, signal: AbortSignal, progress: (line: string) => void, custom = false) {
   return new Promise<Result>((resolve, reject) => {
     const worker = fileURLToPath(new URL('../drawland/render.cjs', import.meta.url));
-    const child = spawn(process.execPath, [worker], { windowsHide: true, signal });
+    const child = spawn(process.execPath, custom ? ['--max-old-space-size=128', worker, '--custom'] : [worker], { windowsHide: true, signal, timeout: custom ? 120000 : undefined });
     child.on('error', reject);
     child.stdin.on('error', reject);
     child.stdin.end(script);
@@ -91,7 +94,7 @@ export function registerPlotTools(app: FastifyInstance) {
       progress('Preparing map');
     }
     try {
-      const result = await renderScript(drawlandScript(request.body), controller.signal, progress);
+      const result = await renderScript(drawlandScript(request.body), controller.signal, progress, request.body.script !== undefined);
       if (stream) stream.end(JSON.stringify(result) + '\n');
       else return reply.code('error' in result ? 422 : 200).send(result);
     } catch (error) {

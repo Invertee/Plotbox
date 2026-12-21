@@ -1,9 +1,11 @@
+import { NumberInput } from './NumberInput';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Cable, ChevronDown, ChevronUp, Download, FileImage, ImageDown, LocateFixed, Maximize2, Play, Plus, RefreshCw, Save, Terminal, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { BLADE_ANGLE_STEPS, isometricLayers, DEFAULT_BORDER, DEFAULT_PREPROCESS, DEFAULT_RASTER_PLACEMENT, DEFAULT_TURTLE_PLACEMENT, PAPER_COLOURS, type BorderPattern, type PaperColour, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
-import { ALGORITHMS, algorithmDefaults, generateAlgorithm, generateMapAnnotations, generateMapTitle, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
+import { ALGORITHMS, algorithmDefaults, generateMapAnnotations, generateMapTitle, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
 import type { GCodeDocument } from '@plotter/gcode';
 import { applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
+import { RenderProgress } from './RenderProgress';
 import { api } from '../api';
 import { glyphSvgToPaths } from '../vectorSources';
 import { useEditorStore } from '../store';
@@ -23,7 +25,7 @@ import { MosaicPassMenu } from './MosaicPassMenu';
 import { hitLinearMosaicTile, linearMosaicOverrides, linearMosaicAutomaticPassId } from '@plotter/algorithms';
 import { loadFluidNCSettings, type FluidNCPosition } from '../fluidnc';
 
-type RenderStatus = { active: boolean; value: number; message: string; error?: string };
+type RenderStatus = { active: boolean; value: number; message: string; stopped?: boolean; error?: string };
 type PreviewQuality = 'standard' | 'high' | 'ultra';
 
 const PREVIEW_QUALITY: Record<PreviewQuality, { label: string; scale: number; maxPixels: number; maxDimension: number }> = {
@@ -195,7 +197,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       const legacyMapCentre = loaded.state.sourceName && savedMapSettings?.latitude !== undefined && savedMapSettings.longitude !== undefined
         ? { north: savedMapSettings.latitude, south: savedMapSettings.latitude, east: savedMapSettings.longitude, west: savedMapSettings.longitude }
         : undefined;
-      loaded.state.mapSettings = { drawlandSettings: savedMapSettings?.drawlandSettings, drawlandStyle: savedMapSettings?.drawlandStyle, drawlandSpacingMm: savedMapSettings?.drawlandSpacingMm, bearing: savedMapSettings?.bearing, shape: savedMapSettings?.shape, importedShape: savedMapSettings?.importedShape, relief: savedMapSettings?.relief, terrain: savedMapSettings?.terrain, query: savedMapSettings?.query ?? '', radiusKm: savedMapSettings?.radiusKm ?? 1, dataSource, includeTopography: dataSource !== 'openstreetmap', contourInterval: savedMapSettings?.contourInterval ?? 10, latitude: savedMapSettings?.latitude, longitude: savedMapSettings?.longitude, zoom: savedMapSettings?.zoom ?? 14, bounds: savedMapSettings?.bounds ?? legacyMapCentre };
+      loaded.state.mapSettings = { drawlandCustom: savedMapSettings?.drawlandCustom, drawlandOriginal: savedMapSettings?.drawlandOriginal, drawlandScript: savedMapSettings?.drawlandScript, drawlandSettings: savedMapSettings?.drawlandSettings, drawlandStyle: savedMapSettings?.drawlandStyle, drawlandSpacingMm: savedMapSettings?.drawlandSpacingMm, bearing: savedMapSettings?.bearing, shape: savedMapSettings?.shape, importedShape: savedMapSettings?.importedShape, relief: savedMapSettings?.relief, terrain: savedMapSettings?.terrain, query: savedMapSettings?.query ?? '', radiusKm: savedMapSettings?.radiusKm ?? 1, dataSource, includeTopography: dataSource !== 'openstreetmap', contourInterval: savedMapSettings?.contourInterval ?? 10, latitude: savedMapSettings?.latitude, longitude: savedMapSettings?.longitude, zoom: savedMapSettings?.zoom ?? 14, bounds: savedMapSettings?.bounds ?? legacyMapCentre };
       loaded.state.mapTitle = { enabled: false, text: '', position: 'top', font: 'single-line', titleSizeMm: 8, showCoordinates: false, subtitleSizeMm: 3, passId: loaded.state.passes[0]?.id ?? '', ...loaded.state.mapTitle };
       const mapGlyphs = loadGlyphLibrary().assets.filter((asset) => asset.kind === 'map');
       const defaultGlyph = mapGlyphs.find((asset) => asset.id === 'starter-map-pin') ?? mapGlyphs[0];
@@ -261,6 +263,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     if (!project || !algorithmId) return;
     workerRef.current?.terminate();
     workerRef.current = null;
+    setRender(previous => previous.active ? { active: false, value: 0, message: '' } : previous);
     const jobId = ++renderJob.current;
     const isCurrentRender = () => jobId === renderJob.current && latestRenderSignature.current === renderSignature;
     const timer = window.setTimeout(async () => {
@@ -278,38 +281,31 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       }
       if (project.mode === 'svg' || isMap || project.mode === 'linocut') {
         if (!state.layers.some((layer) => layer.sourcePaths?.length)) { setRender({ active: false, value: 0, message: isMap ? 'Search for a place and import map data.' : 'Import an SVG to create layers.' }); return; }
-        setRender({ active: true, value: 0.45, message: 'Applying layer treatments' });
-        const result = generateVectorLayers(state.layers);
-        if (isMap) {
-          const annotations = state.mapAnnotations ?? [];
-          const maskedMap = maskPathsBehindMapTitle(maskPathsBehindMapAnnotations(result.paths, annotations, state.canvas), state.mapTitle, state.mapSettings.bounds, state.canvas);
-          result.paths = [...maskedMap, ...generateMapAnnotations(annotations, state.canvas).paths, ...generateMapTitle(state.mapTitle, state.mapSettings.bounds, state.canvas).paths];
-        }
-        if (isCurrentRender()) { setGeometry(result); setRender({ active: false, value: 1, message: `${result.paths.length.toLocaleString()} paths from ${state.layers.filter((layer) => layer.visible).length} layers` }); }
-        return;
       }
       if (algorithmId.startsWith('raster.') && !state.sourceImage) { setRender({ active: false, value: 0, message: 'Import an image to render.' }); return; }
       if (project.mode === 'topography' && !state.mapSettings.terrain) { setRender({ active: false, value: 0, message: 'Select a region to download terrain.' }); return; }
-      if (project.mode === 'topography' || project.mode === 'isometric' || ALGORITHMS.find(item => item.id === algorithmId)?.worker || algorithmId.startsWith('raster.')) {
+      try {
         const worker = new Worker(new URL('../workers/render.worker.ts', import.meta.url), { type: 'module' });
         workerRef.current = worker;
-        setRender({ active: true, value: 0.01, message: 'Preparing render' });
+        setRender({ active: true, value: 0, message: state.sourceImage && algorithmId.startsWith('raster.') ? 'Loading source image' : 'Starting render worker' });
         worker.onerror = event => { if (isCurrentRender()) setRender({ active: false, value: 0, message: '', error: event.message || 'The render worker could not start. Try redrawing.' }); worker.terminate(); if (workerRef.current === worker) workerRef.current = null; };
         worker.onmessage = (event: MessageEvent<{ type: string; jobId: number; value?: number; message?: string; result?: PlotGeometry }>) => {
           if (event.data.jobId !== renderJob.current || !isCurrentRender()) return;
           if (event.data.type === 'progress') setRender({ active: true, value: event.data.value ?? 0, message: event.data.message ?? 'Rendering' });
           if (event.data.type === 'complete' && event.data.result?.linearMosaic && mosaicKey) renderedMosaic.current = { projectId, key: mosaicKey, geometry: event.data.result };
-          if (event.data.type === 'complete' && event.data.result) { const result = event.data.result; if (project.mode === 'topography') { result.paths = [...maskPathsBehindMapTitle(result.paths, state.mapTitle, state.mapSettings.bounds, state.canvas), ...generateMapTitle(state.mapTitle, state.mapSettings.bounds, state.canvas).paths]; } if (algorithmId === 'raster.continuous-scribble') { updateState(current => ({ ...current, geometry: result, ...ensureScribbleColourPasses(result.colourSeparation?.palette ?? [], current.passes, current.pens) })); } else if (result.colourSeparation) { updateState(current => ({ ...current, geometry: result, ...ensureColourPasses(result.colourSeparation!.palette, current.passes, current.pens) })); } else setGeometry(result); setRender({ active: false, value: 1, message: `${result.paths.length.toLocaleString()} paths` }); worker.terminate(); if (workerRef.current === worker) workerRef.current = null; }
+          if (event.data.type === 'complete' && event.data.result) { const result = event.data.result; if (algorithmId === 'raster.continuous-scribble') { updateState(current => ({ ...current, geometry: result, ...ensureScribbleColourPasses(result.colourSeparation?.palette ?? [], current.passes, current.pens) })); } else if (result.colourSeparation) { updateState(current => ({ ...current, geometry: result, ...ensureColourPasses(result.colourSeparation!.palette, current.passes, current.pens) })); } else setGeometry(result); setRender({ active: false, value: 1, message: `${result.paths.length.toLocaleString()} paths` }); worker.terminate(); if (workerRef.current === worker) workerRef.current = null; }
           if (event.data.type === 'error') { setRender({ active: false, value: 0, message: '', error: event.data.message }); worker.terminate(); if (workerRef.current === worker) workerRef.current = null; }
         };
-        const imageData = state.sourceImage ? await imageDataFromUrl(state.sourceImage, algorithmId === 'raster.continuous-scribble' || algorithmId === 'raster.paint-scribble' ? 2400 : 1000) : undefined;
-        if (!isCurrentRender()) { worker.terminate(); return; }
-        worker.postMessage({ terrain: state.mapSettings.terrain, relief: { ...state.mapSettings.relief, shape: state.mapSettings.importedShape }, layers: state.layers, jobId, algorithmId, mode: project.mode, isometric: state.isometric, isometricGlyphs: state.isometricGlyphs, canvas: state.canvas, settings: state.algorithmSettings, preprocess: state.preprocess, rasterPlacement: state.rasterPlacement, turtlePlacement: state.turtlePlacement, passIds: state.passes.map((pass) => pass.id), colourSeparation: state.colourSeparation, passes: state.passes, pens: state.pens, imageData });
-        return;
+        const imageData = state.sourceImage && algorithmId.startsWith('raster.') ? await imageDataFromUrl(state.sourceImage, algorithmId === 'raster.continuous-scribble' || algorithmId === 'raster.paint-scribble' ? 2400 : 1000) : undefined;
+        if (!isCurrentRender() || workerRef.current !== worker) { worker.terminate(); return; }
+        if (imageData) setRender({ active: true, value: 0, message: 'Preparing image pixels' });
+        worker.postMessage({ mapTitle: state.mapTitle, annotations: state.mapAnnotations, bounds: state.mapSettings.bounds, terrain: state.mapSettings.terrain, relief: { ...state.mapSettings.relief, shape: state.mapSettings.importedShape }, layers: state.layers, jobId, algorithmId, mode: project.mode, isometric: state.isometric, isometricGlyphs: state.isometricGlyphs, canvas: state.canvas, settings: state.algorithmSettings, preprocess: state.preprocess, rasterPlacement: state.rasterPlacement, turtlePlacement: state.turtlePlacement, passIds: state.passes.map((pass) => pass.id), colourSeparation: state.colourSeparation, passes: state.passes, pens: state.pens, imageData });
+      } catch (error) {
+        if (!isCurrentRender()) return;
+        workerRef.current?.terminate();
+        workerRef.current = null;
+        setRender({ active: false, value: 0, message: '', error: error instanceof Error ? error.message : String(error) });
       }
-      setRender({ active: true, value: 0.4, message: 'Generating geometry' });
-      const result = generateAlgorithm(algorithmId, state.canvas, state.algorithmSettings, state.passes.map((pass) => pass.id));
-      if (isCurrentRender()) { setGeometry(result); setRender({ active: false, value: 1, message: `${result.paths.length.toLocaleString()} paths` }); }
     }, 180);
     return () => { window.clearTimeout(timer); renderJob.current += 1; workerRef.current?.terminate(); workerRef.current = null; };
   // Serialized settings are intentional: state objects are immutable and regenerate only for render-affecting changes.
@@ -341,6 +337,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   const downloadPng = async () => {
     setPngExporting(true);
     try {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       await exportPng(project.name, state);
     } catch (error) {
       setRender({ active: false, value: 0, message: '', error: error instanceof Error ? error.message : 'PNG export failed.' });
@@ -348,15 +345,24 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       setPngExporting(false);
     }
   };
+  const stopRender = () => {
+    renderJob.current += 1;
+    workerRef.current?.terminate();
+    workerRef.current = null;
+    setRender({ active: false, value: 0, message: 'Render stopped', stopped: true });
+  };
   const pngSize = pngDimensions(state.canvas.widthMm, state.canvas.heightMm);
   return <div className="editor-shell">
+    {render.active && !pngExporting && !gcodeOpen && <RenderProgress title={'Drawing · ' + (definition?.name ?? project.mode)}
+      stage={render.message} value={render.value} stop={stopRender} />}
+    {pngExporting && <RenderProgress immediate title="Export PNG" stage="Creating high-resolution image" />}
     <header className="editor-header">
       <button className="icon-button" onClick={onBack} title="Back to projects"><ArrowLeft /></button>
       <div className="editor-title"><input value={project.name} onChange={(event) => updateName(event.target.value)} /><span>{project.mode} · {state.canvas.widthMm} × {state.canvas.heightMm} mm</span></div>
       <div className={`save-state ${saveState}`}><Save size={14} /> {saveState === 'saved' ? 'Saved locally' : saveState === 'saving' ? 'Saving…' : 'Save failed'}</div>
       <button className="button quiet" onClick={() => { setPaintCapture(undefined); setControlOpen(true); }}><Cable size={16} /> Control</button>
-      <button className="button quiet" disabled={pngExporting || render.active} title={`Export ${pngSize.width.toLocaleString()} × ${pngSize.height.toLocaleString()} pixels at ${PNG_EXPORT_DPI} DPI`} onClick={() => void downloadPng()}><ImageDown size={16} /> {pngExporting ? 'Exporting…' : 'Export PNG'}</button>
-      <button className="button secondary" onClick={() => setGcodeOpen(true)}><Download size={16} /> Export G-code</button>
+      <button className="button quiet" disabled={pngExporting || render.active || render.stopped} title={`Export ${pngSize.width.toLocaleString()} × ${pngSize.height.toLocaleString()} pixels at ${PNG_EXPORT_DPI} DPI`} onClick={() => void downloadPng()}><ImageDown size={16} /> {pngExporting ? 'Exporting…' : 'Export PNG'}</button>
+      <button className="button secondary" disabled={pngExporting || render.active || render.stopped} onClick={() => setGcodeOpen(true)}><Download size={16} /> Export G-code</button>
     </header>
     <aside className="left-panel scroll-panel">
       <Panel title="Source" open>
@@ -365,7 +371,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
           {state.sourceImage && <><img className="source-thumb" style={state.algorithmId === 'raster.colour-separation' || state.algorithmId === 'raster.colour-tonal-area-fill' ? { filter: 'none' } : undefined} src={state.sourceImage} alt="Imported source" /><div className="source-placement">
             <label>Fit inside safe area<select value={state.rasterPlacement.fit} onChange={(event) => updateState({ rasterPlacement: { ...state.rasterPlacement, fit: event.target.value as ProjectState['rasterPlacement']['fit'] } })}><option value="contain">Contain — show all</option><option value="cover">Cover — crop to fill</option><option value="stretch">Stretch — fill exactly</option></select></label>
             <RangeField label="Image scale" unit="%" value={state.rasterPlacement.scalePercent} min={10} max={300} step={5} onChange={(value) => updateState({ rasterPlacement: { ...state.rasterPlacement, scalePercent: value } })} />
-            <div className="field-row compact"><label>Offset X (mm)<input type="number" step="1" value={state.rasterPlacement.offsetXmm} onChange={(event) => updateState({ rasterPlacement: { ...state.rasterPlacement, offsetXmm: Number(event.target.value) } })} /></label><label>Offset Y (mm)<input type="number" step="1" value={state.rasterPlacement.offsetYmm} onChange={(event) => updateState({ rasterPlacement: { ...state.rasterPlacement, offsetYmm: Number(event.target.value) } })} /></label></div>
+            <div className="field-row compact"><label>Offset X (mm)<NumberInput step="1" value={state.rasterPlacement.offsetXmm} onValueChange={nextValue => updateState({ rasterPlacement: { ...state.rasterPlacement, offsetXmm: nextValue } })} /></label><label>Offset Y (mm)<NumberInput step="1" value={state.rasterPlacement.offsetYmm} onValueChange={nextValue => updateState({ rasterPlacement: { ...state.rasterPlacement, offsetYmm: nextValue } })} /></label></div>
             <button className="button quiet full" onClick={() => updateState({ rasterPlacement: { ...DEFAULT_RASTER_PLACEMENT } })}>Reset image placement</button>
           </div></>}
         </div>}
@@ -404,7 +410,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {state.algorithmId === 'generative.guilloche' && <p className="panel-copy">Choose a rose, barleycorn, moiré, petal, spirograph or spiral design. Parallel passes draw closely spaced companion lines; colour arrangements assign your Pens &amp; passes palette to the curves or to sections of each curve.</p>}
         {state.algorithmId === 'generative.flow-field' && <p className="panel-copy">Shape the streamlines with rain, waterfall, radial, vortex, four-way, diamond or magnetic fields. Broken trails make the short plotted marks shown in the reference; colour cycling uses the Pens &amp; passes palette.</p>}
         {(state.algorithmId === 'raster.paint-scribble' || state.algorithmId === 'raster.paint-scanlines') && <p className="panel-copy">This paint-aware variant stores image tone as brush pressure. Assign the pass to Paint below and enable variable Z to map highlights and shadows across the configured contact range.</p>}
-        {state.algorithmId === 'generative.turtle' && <><p className="panel-copy">Runs standard TurtleToy code with <code>Canvas</code>, <code>new Turtle()</code> and optional <code>walk(i)</code>. <a href="https://turtletoy.net/syntax" target="_blank" rel="noreferrer">TurtleToy API reference</a>.</p><button className="button quiet full" disabled={render.active} onClick={() => setRedrawNonce((value) => value + 1)}><RefreshCw size={15} className={render.active ? 'spin' : undefined} /> Redraw</button><div className="source-placement"><label>Fit TurtleToy canvas<select value={state.turtlePlacement.fit} onChange={(event) => updateState({ turtlePlacement: { ...state.turtlePlacement, fit: event.target.value as ProjectState['turtlePlacement']['fit'] } })}><option value="contain">Contain — preserve scale</option><option value="cover">Cover — crop to fill</option><option value="stretch">Stretch — fill exactly</option></select></label><RangeField label="Canvas scale" unit="%" value={state.turtlePlacement.scalePercent} min={10} max={300} step={5} onChange={(value) => updateState({ turtlePlacement: { ...state.turtlePlacement, scalePercent: value } })} /><div className="field-row compact"><label>Offset X (mm)<input type="number" step="1" value={state.turtlePlacement.offsetXmm} onChange={(event) => updateState({ turtlePlacement: { ...state.turtlePlacement, offsetXmm: Number(event.target.value) } })} /></label><label>Offset Y (mm)<input type="number" step="1" value={state.turtlePlacement.offsetYmm} onChange={(event) => updateState({ turtlePlacement: { ...state.turtlePlacement, offsetYmm: Number(event.target.value) } })} /></label></div><button className="button quiet full" onClick={() => updateState({ turtlePlacement: { ...DEFAULT_TURTLE_PLACEMENT } })}>Reset TurtleToy canvas</button></div></>}
+        {state.algorithmId === 'generative.turtle' && <><p className="panel-copy">Runs standard TurtleToy code with <code>Canvas</code>, <code>new Turtle()</code> and optional <code>walk(i)</code>. <a href="https://turtletoy.net/syntax" target="_blank" rel="noreferrer">TurtleToy API reference</a>.</p><button className="button quiet full" disabled={render.active} onClick={() => setRedrawNonce((value) => value + 1)}><RefreshCw size={15} className={render.active ? 'spin' : undefined} /> Redraw</button><div className="source-placement"><label>Fit TurtleToy canvas<select value={state.turtlePlacement.fit} onChange={(event) => updateState({ turtlePlacement: { ...state.turtlePlacement, fit: event.target.value as ProjectState['turtlePlacement']['fit'] } })}><option value="contain">Contain — preserve scale</option><option value="cover">Cover — crop to fill</option><option value="stretch">Stretch — fill exactly</option></select></label><RangeField label="Canvas scale" unit="%" value={state.turtlePlacement.scalePercent} min={10} max={300} step={5} onChange={(value) => updateState({ turtlePlacement: { ...state.turtlePlacement, scalePercent: value } })} /><div className="field-row compact"><label>Offset X (mm)<NumberInput step="1" value={state.turtlePlacement.offsetXmm} onValueChange={nextValue => updateState({ turtlePlacement: { ...state.turtlePlacement, offsetXmm: nextValue } })} /></label><label>Offset Y (mm)<NumberInput step="1" value={state.turtlePlacement.offsetYmm} onValueChange={nextValue => updateState({ turtlePlacement: { ...state.turtlePlacement, offsetYmm: nextValue } })} /></label></div><button className="button quiet full" onClick={() => updateState({ turtlePlacement: { ...DEFAULT_TURTLE_PLACEMENT } })}>Reset TurtleToy canvas</button></div></>}
         {state.algorithmId === 'raster.linear-blocks' && <LinearBlocksPanel settings={state.algorithmSettings} onChange={changeAlgorithmSettings} canvas={state.canvas} placement={state.rasterPlacement} sourceImage={state.sourceImage} passes={state.passes.filter(pass => !pass.id.startsWith('scribble-colour-pass-'))} />}
         {definition?.controls.filter(control => (state.algorithmId !== 'raster.linear-blocks' || !LINEAR_LAYOUT_KEYS.has(control.key)) && (!control.key.startsWith('underlay') || Boolean(state.algorithmSettings.colourUnderlay)) && (!control.visibleWhen || (state.algorithmSettings[control.visibleWhen.key] ?? definition.controls.find(item => item.key === control.visibleWhen?.key)?.default) === control.visibleWhen.value)).map((control) => control.type === 'textarea' ? <label key={control.key}>{control.label}<textarea rows={control.rows ?? 10} maxLength={control.maxLength} spellCheck={control.spellCheck ?? false} value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })} /></label> : control.type === 'boolean' ? <label className="check-field" key={control.key}><input type="checkbox" checked={Boolean(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.checked })} /> {control.label}</label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}{control.optionGroups?.map((group) => <optgroup key={group.label} label={group.label}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label> : <RangeField key={control.key} label={control.label} unit={control.unit} value={Number(state.algorithmSettings[control.key] ?? control.default)} min={control.min ?? 0} max={control.max ?? 100} step={control.step} numberOnly={control.type === 'number'} onChange={(value) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: value })} />)}
         {state.algorithmId === 'raster.straight-lines' && state.algorithmSettings.secondPass === true && <label>Definition pen pass<select value={definitionPassId} disabled={!definitionPasses.length} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, definitionPassId: event.target.value })}>{definitionPasses.map(pass => <option value={pass.id} key={pass.id}>{pass.name}</option>)}</select>{!definitionPasses.length && <small>Add a second pass under Pens &amp; passes.</small>}</label>}
@@ -413,9 +419,9 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       {state.algorithmId === 'raster.colour-separation' && <Panel title="Colours & pieces" open><ColourSeparationPanel state={state} updateState={updateState} selected={selectedRegion} setSelected={setSelectedRegion} engraving={project.mode === 'engraving'} /></Panel>}
       {(project.mode === 'svg' || isMap || project.mode === 'linocut') && <Panel title="Layers & treatments" open><VectorLayerEditor state={state} updateState={updateState} /></Panel>}
       <Panel title="Paper & safe area">
-        <div className="field-row"><label>Width (mm)<input type="number" min="20" value={state.canvas.widthMm} onChange={(event) => updateState({ canvas: { ...state.canvas, preset: 'custom', widthMm: Number(event.target.value) } })} /></label><label>Height (mm)<input type="number" min="20" value={state.canvas.heightMm} onChange={(event) => updateState({ canvas: { ...state.canvas, preset: 'custom', heightMm: Number(event.target.value) } })} /></label></div>
+        <div className="field-row"><label>Width (mm)<NumberInput min="20" value={state.canvas.widthMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, preset: 'custom', widthMm: nextValue } })} /></label><label>Height (mm)<NumberInput min="20" value={state.canvas.heightMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, preset: 'custom', heightMm: nextValue } })} /></label></div>
         <label>Paper colour<select value={state.canvas.paperColour ?? 'white'} onChange={(event) => updateState({ canvas: { ...state.canvas, paperColour: event.target.value as PaperColour } })}><option value="white">White</option><option value="black">Black</option><option value="grey">Grey</option><option value="blue">Blue</option><option value="navy">Navy</option></select></label>
-        <label>Safe margin (mm)<input type="number" min="0" value={state.canvas.marginMm} onChange={(event) => updateState({ canvas: { ...state.canvas, marginMm: Number(event.target.value) } })} /></label>
+        <label>Safe margin (mm)<NumberInput min="0" value={state.canvas.marginMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, marginMm: nextValue } })} /></label>
       </Panel>
       <Panel title="Borders">
         <BorderPanel state={state} updateState={updateState} />
@@ -431,7 +437,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     <section className="workspace">
       <CanvasPreview state={state} geometry={outputGeometry!} updateState={updateState} selectedRegion={state.algorithmId === 'raster.colour-separation' && state.geometry.colourSeparation?.regions.some(r => r.id === selectedRegion) ? selectedRegion : undefined} />
       <div className={`render-status ${render.error ? 'failed' : ''}`}>
-        {render.active && <div className="progress-track"><span style={{ width: `${Math.round(render.value * 100)}%` }} /></div>}
+        {render.stopped && <button className="retry-render" onClick={() => setRedrawNonce(value => value + 1)}>Redraw</button>}
         <span>{render.error ?? render.message}</span><span>{(outputGeometry?.paths.length ?? state.geometry.paths.length).toLocaleString()} paths · {(drawingLength / 1000).toFixed(1)} m drawing</span>
       </div>
     </section>
@@ -445,7 +451,7 @@ function Panel({ title, open = false, children }: { title: string; open?: boolea
 }
 
 function RangeField({ label, value, min, max, step = 1, unit, onChange, numberOnly }: { label: string; value: number; min: number; max: number; step?: number; unit?: string; onChange: (value: number) => void; numberOnly?: boolean }) {
-  return <label className="range-field"><span><span>{label}</span><output>{value}{unit ?? ''}</output></span>{!numberOnly && <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />}<input className={numberOnly ? '' : 'sr-only'} type="number" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} /></label>;
+  return <label className="range-field"><span><span>{label}</span><output>{value}{unit ?? ''}</output></span>{!numberOnly && <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />}<NumberInput className={numberOnly ? '' : 'sr-only'} min={min} max={max} step={step} value={value} onValueChange={nextValue => onChange(nextValue)} /></label>;
 }
 
 function BorderPanel({ state, updateState }: { state: ProjectState; updateState: (update: Partial<ProjectState>) => void }) {
@@ -491,16 +497,16 @@ function PenPassEditor({ state, updateState, cutting, engraving, onCapturePaintW
       <label>Pass name<input value={pass.name} onChange={(event) => updatePass(pass.id, { name: event.target.value })} /></label>
       <label>Media type<select value={pen.mediaType ?? 'pen'} onChange={(event) => { const mediaType = event.target.value as PenProfile['mediaType']; updatePen(pen.id, mediaType === 'paint' ? { mediaType, paintReloadDistanceMm: pen.paintReloadDistanceMm ?? 150, paintDipDwellSeconds: pen.paintDipDwellSeconds ?? 0.5, paintUsePressure: pen.paintUsePressure ?? true, paintMaxPressureZ: pen.paintMaxPressureZ ?? pen.zDown - 1 } : mediaType === 'blade' ? { mediaType, bladeAngleStep: pen.bladeAngleStep ?? 15 } : mediaType === 'rotary' ? { mediaType, rotaryControl: pen.rotaryControl ?? 'manual', rotaryRpm: pen.rotaryRpm ?? 12000, rotarySpinupSeconds: pen.rotarySpinupSeconds ?? 2 } : { mediaType }); }}><option value="pen">Pen</option><option value="paint">Paint / brush</option><option value="blade">Fixed straight blade</option><option value="rotary">Rotary engraver</option></select></label>
       <div className="pen-name"><input type="color" value={pen.color} onChange={(event) => updatePen(pen.id, { color: event.target.value })} /><input value={pen.name} onChange={(event) => updatePen(pen.id, { name: event.target.value })} /></div>
-      <div className="field-row compact"><label>{pen.mediaType === 'paint' ? 'Brush width' : pen.mediaType === 'blade' ? 'Cut width' : pen.mediaType === 'rotary' ? 'Bit mark width' : 'Width'}<input type="number" min="0.01" step="0.1" value={pen.widthMm} onChange={(event) => updatePen(pen.id, { widthMm: Number(event.target.value) })} /></label><label>XY feed<input type="number" min="1" step="100" value={pen.xyFeed} onChange={(event) => updatePen(pen.id, { xyFeed: Number(event.target.value) })} /></label></div>
-      <div className="field-row compact"><label>{pen.mediaType === 'rotary' ? 'Clearance Z' : 'Z up'}<input type="number" step="0.1" value={pen.zUp} onChange={(event) => updatePen(pen.id, { zUp: Number(event.target.value) })} /></label><label>{pen.mediaType === 'paint' ? 'Light contact Z' : pen.mediaType === 'blade' ? 'Cut depth Z' : pen.mediaType === 'rotary' ? 'Engraving Z' : 'Z down'}<input type="number" step="0.1" value={pen.zDown} onChange={(event) => updatePen(pen.id, { zDown: Number(event.target.value) })} /></label></div>
-      <div className="field-row compact"><label>Z up feed<input type="number" min="1" step="50" value={pen.zUpFeed ?? pen.zFeed ?? 600} onChange={(event) => updatePen(pen.id, { zUpFeed: Number(event.target.value) })} /></label><label>Z down feed<input type="number" min="1" step="50" value={pen.zDownFeed ?? pen.zFeed ?? 600} onChange={(event) => updatePen(pen.id, { zDownFeed: Number(event.target.value) })} /></label></div>
+      <div className="field-row compact"><label>{pen.mediaType === 'paint' ? 'Brush width' : pen.mediaType === 'blade' ? 'Cut width' : pen.mediaType === 'rotary' ? 'Bit mark width' : 'Width'}<NumberInput min="0.01" step="0.1" value={pen.widthMm} onValueChange={nextValue => updatePen(pen.id, { widthMm: nextValue })} /></label><label>XY feed<NumberInput min="1" step="100" value={pen.xyFeed} onValueChange={nextValue => updatePen(pen.id, { xyFeed: nextValue })} /></label></div>
+      <div className="field-row compact"><label>{pen.mediaType === 'rotary' ? 'Clearance Z' : 'Z up'}<NumberInput step="0.1" value={pen.zUp} onValueChange={nextValue => updatePen(pen.id, { zUp: nextValue })} /></label><label>{pen.mediaType === 'paint' ? 'Light contact Z' : pen.mediaType === 'blade' ? 'Cut depth Z' : pen.mediaType === 'rotary' ? 'Engraving Z' : 'Z down'}<NumberInput step="0.1" value={pen.zDown} onValueChange={nextValue => updatePen(pen.id, { zDown: nextValue })} /></label></div>
+      <div className="field-row compact"><label>Z up feed<NumberInput min="1" step="50" value={pen.zUpFeed ?? pen.zFeed ?? 600} onValueChange={nextValue => updatePen(pen.id, { zUpFeed: nextValue })} /></label><label>Z down feed<NumberInput min="1" step="50" value={pen.zDownFeed ?? pen.zFeed ?? 600} onValueChange={nextValue => updatePen(pen.id, { zDownFeed: nextValue })} /></label></div>
       {pen.mediaType === 'paint' && <div className="paint-settings">
         <div className="paint-settings-head"><div><strong>Paint well</strong><small>Work coordinates used to reload this pass</small></div><button className="button quiet compact-button" type="button" onClick={() => onCapturePaintWell(pen.id, pass.name)}><LocateFixed size={14} /> Capture XY</button></div>
-        <div className="field-row compact"><label>Well X<input type="number" step="0.1" value={pen.paintWellX ?? ''} placeholder="Capture" onChange={(event) => updatePen(pen.id, { paintWellX: event.target.value === '' ? undefined : Number(event.target.value) })} /></label><label>Well Y<input type="number" step="0.1" value={pen.paintWellY ?? ''} placeholder="Capture" onChange={(event) => updatePen(pen.id, { paintWellY: event.target.value === '' ? undefined : Number(event.target.value) })} /></label></div>
-        <div className="field-row compact"><label>Dip Z<input type="number" step="0.1" value={pen.paintWellZ ?? ''} placeholder="Required" onChange={(event) => updatePen(pen.id, { paintWellZ: event.target.value === '' ? undefined : Number(event.target.value) })} /></label><label>Dip dwell (s)<input type="number" min="0" step="0.1" value={pen.paintDipDwellSeconds ?? 0.5} onChange={(event) => updatePen(pen.id, { paintDipDwellSeconds: Math.max(0, Number(event.target.value)) })} /></label></div>
-        <label>Reload every (mm)<input type="number" min="0" step="10" value={pen.paintReloadDistanceMm ?? 150} onChange={(event) => updatePen(pen.id, { paintReloadDistanceMm: Math.max(0, Number(event.target.value)) })} /><small>Set to 0 to dip only once at the start of the pass.</small></label>
+        <div className="field-row compact"><label>Well X<NumberInput step="0.1" value={pen.paintWellX ?? ''} placeholder="Capture" onValueChange={nextValue => updatePen(pen.id, { paintWellX: nextValue })} onClear={() => updatePen(pen.id, { paintWellX: undefined })} /></label><label>Well Y<NumberInput step="0.1" value={pen.paintWellY ?? ''} placeholder="Capture" onValueChange={nextValue => updatePen(pen.id, { paintWellY: nextValue })} onClear={() => updatePen(pen.id, { paintWellY: undefined })} /></label></div>
+        <div className="field-row compact"><label>Dip Z<NumberInput step="0.1" value={pen.paintWellZ ?? ''} placeholder="Required" onValueChange={nextValue => updatePen(pen.id, { paintWellZ: nextValue })} onClear={() => updatePen(pen.id, { paintWellZ: undefined })} /></label><label>Dip dwell (s)<NumberInput min="0" step="0.1" value={pen.paintDipDwellSeconds ?? 0.5} onValueChange={nextValue => updatePen(pen.id, { paintDipDwellSeconds: Math.max(0, nextValue) })} /></label></div>
+        <label>Reload every (mm)<NumberInput min="0" step="10" value={pen.paintReloadDistanceMm ?? 150} onValueChange={nextValue => updatePen(pen.id, { paintReloadDistanceMm: Math.max(0, nextValue) })} /><small>Set to 0 to dip only once at the start of the pass.</small></label>
         <label className="check-field"><input type="checkbox" checked={pen.paintUsePressure ?? true} onChange={(event) => updatePen(pen.id, { paintUsePressure: event.target.checked })} /> Variable Z pressure from paint-aware algorithms</label>
-        {(pen.paintUsePressure ?? true) && <label>Full pressure Z<input type="number" step="0.1" value={pen.paintMaxPressureZ ?? pen.zDown - 1} onChange={(event) => updatePen(pen.id, { paintMaxPressureZ: Number(event.target.value) })} /></label>}
+        {(pen.paintUsePressure ?? true) && <label>Full pressure Z<NumberInput step="0.1" value={pen.paintMaxPressureZ ?? pen.zDown - 1} onValueChange={nextValue => updatePen(pen.id, { paintMaxPressureZ: nextValue })} /></label>}
       </div>}
       {pen.mediaType === 'blade' && <div className="paint-settings">
         <div className="paint-settings-head"><div><strong>Straight-blade indexing</strong><small>Manual positions across a 180° cutting axis</small></div></div>
@@ -509,7 +515,7 @@ function PenPassEditor({ state, updateState, cutting, engraving, onCapturePaintW
       </div>}
       {pen.mediaType === 'rotary' && <div className="paint-settings">
         <label>Rotary power<select value={pen.rotaryControl ?? 'manual'} onChange={(event) => updatePen(pen.id, { rotaryControl: event.target.value as 'manual' | 'gcode' })}><option value="manual">Manual switch with pause</option><option value="gcode">Controller M3 / M5</option></select></label>
-        {pen.rotaryControl === 'gcode' && <div className="field-row compact"><label>Spindle speed (RPM)<input type="number" min="1" step="100" value={pen.rotaryRpm ?? 12000} onChange={(event) => updatePen(pen.id, { rotaryRpm: Number(event.target.value) })} /></label><label>Spin-up dwell (s)<input type="number" min="0" step="0.5" value={pen.rotarySpinupSeconds ?? 2} onChange={(event) => updatePen(pen.id, { rotarySpinupSeconds: Number(event.target.value) })} /></label></div>}
+        {pen.rotaryControl === 'gcode' && <div className="field-row compact"><label>Spindle speed (RPM)<NumberInput min="1" step="100" value={pen.rotaryRpm ?? 12000} onValueChange={nextValue => updatePen(pen.id, { rotaryRpm: nextValue })} /></label><label>Spin-up dwell (s)<NumberInput min="0" step="0.5" value={pen.rotarySpinupSeconds ?? 2} onValueChange={nextValue => updatePen(pen.id, { rotarySpinupSeconds: nextValue })} /></label></div>}
         <p className="panel-copy">Set Z zero on the tile surface. Test clearance and a shallow cut on scrap of the same material. Controller power requires a wired spindle relay or speed controller.</p>
       </div>}
       <small>{state.geometry.paths.filter((path) => path.passId === pass.id).length.toLocaleString()} paths</small>
@@ -856,22 +862,19 @@ function GCodeDrawer({ projectName, state, updateState, onOpenControl, onClose }
       <label className="check-field"><input type="checkbox" checked={state.gcode.flipVertical ?? false} onChange={(event) => updateState({ gcode: { ...state.gcode, flipVertical: event.target.checked } })} /> Flip vertically</label>
       <label className="check-field"><input type="checkbox" checked={state.gcode.deoverlap ?? false} onChange={event => updateState({ gcode: { ...state.gcode, deoverlap: event.target.checked } })} /> Remove overlaps within each pen pass</label>
       {state.gcode.deoverlap && <label>Overlap tolerance (mm)
-        <input type="number" min="0.01" max="2" step="0.01" value={state.gcode.deoverlapToleranceMm ?? 0.1}
-          onChange={event => updateState({ gcode: { ...state.gcode, deoverlapToleranceMm: Number(event.target.value) } })} />
+        <NumberInput min="0.01" max="2" step="0.01" value={state.gcode.deoverlapToleranceMm ?? 0.1}
+          onValueChange={nextValue => updateState({ gcode: { ...state.gcode, deoverlapToleranceMm: nextValue } })} />
         <small>Trims parallel strokes within this distance. Applies to pens only.</small>
       </label>}
-      <div className="field-row"><label>Travel feed<input type="number" value={state.gcode.travelFeed} onChange={(event) => updateState({ gcode: { ...state.gcode, travelFeed: Number(event.target.value) } })} /></label><label>Join gap (mm)<input type="number" min="0" step="0.01" value={state.gcode.pathJoinTolerance ?? 0.15} onChange={(event) => updateState({ gcode: { ...state.gcode, pathJoinTolerance: Math.max(0, Number(event.target.value)) } })} /></label></div>
-      <div className="field-row"><label>Park X<input type="number" value={state.gcode.parkX} onChange={(event) => updateState({ gcode: { ...state.gcode, parkX: Number(event.target.value) } })} /></label><label>Park Y<input type="number" value={state.gcode.parkY} onChange={(event) => updateState({ gcode: { ...state.gcode, parkY: Number(event.target.value) } })} /></label></div>
+      <div className="field-row"><label>Travel feed<NumberInput value={state.gcode.travelFeed} onValueChange={nextValue => updateState({ gcode: { ...state.gcode, travelFeed: nextValue } })} /></label><label>Join gap (mm)<NumberInput min="0" step="0.01" value={state.gcode.pathJoinTolerance ?? 0.15} onValueChange={nextValue => updateState({ gcode: { ...state.gcode, pathJoinTolerance: Math.max(0, nextValue) } })} /></label></div>
+      <div className="field-row"><label>Park X<NumberInput value={state.gcode.parkX} onValueChange={nextValue => updateState({ gcode: { ...state.gcode, parkX: nextValue } })} /></label><label>Park Y<NumberInput value={state.gcode.parkY} onValueChange={nextValue => updateState({ gcode: { ...state.gcode, parkY: nextValue } })} /></label></div>
       <label className="check-field"><input type="checkbox" checked={state.gcode.pauseBetweenPasses} onChange={(event) => updateState({ gcode: { ...state.gcode, pauseBetweenPasses: event.target.checked } })} /> Pause between tool passes</label>
       <label className="check-field"><input type="checkbox" checked={state.gcode.includeComments} onChange={(event) => updateState({ gcode: { ...state.gcode, includeComments: event.target.checked } })} /> Include comments</label>
       {hasBlade && <div className="notice">Straight-blade direction changes always park and run the pause command, even when pass pauses are disabled. Keep comments enabled to see the requested angle.</div>}
       {state.passes.some((pass) => pass.enabled && state.pens.find((pen) => pen.id === pass.penId)?.mediaType === 'rotary') && <div className="notice">Rotary passes lift before travel. Manual power inserts pauses to switch the tool on and off; controller power emits M3/M5. Check the generated file and test Z zero, clearance and spindle wiring on scrap before machining.</div>}
       <div className="segmented"><button className={!split ? 'active' : ''} onClick={() => setSplit(false)}>Combined file</button><button className={split ? 'active' : ''} onClick={() => setSplit(true)}>One per pass</button></div>
-      {(generation.active || generation.error) && <div className={`export-progress${generation.error ? ' failed' : ''}`} role="status" aria-live="polite">
-        <div><strong>{generation.error ?? generation.message}</strong><span>{generation.active ? `${Math.round(generation.value * 100)}%` : ''}</span></div>
-        <div className="export-progress-track"><span style={{ width: `${Math.max(0, Math.min(100, generation.value * 100))}%` }} /></div>
-        {generation.active && <small>You can keep editing in another tab while this runs.</small>}
-      </div>}
+      {generation.active && <RenderProgress title="Export G-code" stage={generation.message} value={generation.value} stop={cancel} />}
+      {generation.error && <div className="notice error" role="alert">{generation.error}</div>}
       <div className="export-summary"><strong>{visiblePathCount.toLocaleString()} paths</strong><span>{documents.length ? `${documents.length} file${documents.length === 1 ? '' : 's'} · ` : ''}always tool-up and park after each pass</span></div>
       {!fluidNC && <div className="notice error">Configure a FluidNC instance from the projects page to upload and run files.</div>}
     </div>

@@ -7,7 +7,7 @@
 // meridians its spokes.
 
 title("True North")
-output({
+output(region || {
   width: "297mm",
   height: "210mm",
   scale: "1:30000000",
@@ -24,8 +24,8 @@ const PEN = 0.18
 
 // The sea, hatched, and its coast; the lakes inland.
 const sea = areas.intersect(engine.ocean(), page.frame)
-const lakes = areas.polygons(features.tiles("water:lake,reservoir"))
-draw({ id: "sea", from: fills.fill({ in: sea, pattern: "lines", spacing: settings.sea, angle: settings.angle }), stroke: { color: BLUE, width: PEN } })
+const lakes = areas.polygons(features.tiles(region ? "water" : "water:lake,reservoir"))
+draw({ id: "sea", from: fills.fill({ in: region ? areas.union(sea, lakes) : sea, pattern: "lines", spacing: settings.sea, angle: settings.angle }), stroke: { color: BLUE, width: PEN } })
 draw({ id: "coast", from: lines.rings(areas.union(sea, lakes)), stroke: { color: INK, width: PEN } })
 
 // The graticule, traced through the projection: parallels every 10°, the
@@ -37,6 +37,19 @@ const groundLine = (along) => {
 }
 /** @type {Lines[]} */
 const grid = []
+if (region) {
+  const radius = Math.min(page.width, page.height) * 0.36
+  const rings = [0.25, 0.5, 0.75].map(f => lines.rings(areas.shape({ at: page.center, circle: radius * f })))
+  const spokes = Array.from({ length: 12 }, (_, i) => {
+    const angle = (i * 30 - region.bearing) * Math.PI / 180
+    return lines.shape({ at: page.center, points: [[0, 0], [radius * Math.sin(angle), -radius * Math.cos(angle)]], closed: false })
+  })
+  draw({ id: "roads", from: lines.of(features.tiles("roads")), stroke: { color: INK, width: PEN } })
+  draw({ id: "degrees", from: lines.join(...rings, ...spokes), stroke: { color: BLUE, width: PEN } })
+  draw({ id: "latitude_ring", from: lines.rings(areas.shape({ at: page.center, circle: radius })), stroke: { color: BLUE, style: "dash", dash: settings.dash, gap: 0.8 } })
+  const north = -region.bearing * Math.PI / 180
+  draw({ id: "north", from: lines.text({ at: [page.width / 2 + (radius + 3) * Math.sin(north), page.height / 2 - (radius + 3) * Math.cos(north)], text: "N", size: 3 }) })
+} else {
 for (let lat = 40; lat < 90; lat += 10) grid.push(groundLine((t) => ({ lat, lng: -180 + 360 * t })))
 for (let lng = -180; lng < 180; lng += 30) grid.push(groundLine((t) => ({ lat: 40 + 50 * t, lng })))
 draw({ id: "degrees", from: lines.join(...grid), stroke: { color: INK, width: PEN } })
@@ -53,3 +66,5 @@ draw({
   ),
   stroke: { color: INK, width: PEN },
 })
+
+}

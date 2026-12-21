@@ -822,7 +822,7 @@ function stippleMarkPaths(point: Point, size: number, style: string): Point[][] 
   return [[{ x: point.x - 0.01, y: point.y }, { x: point.x + 0.01, y: point.y }]];
 }
 
-export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: Record<string, number | string | boolean>, passIds: string[]): PlotGeometry {
+export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: Record<string, number | string | boolean>, passIds: string[], onProgress?: (value: number, stage: string) => void): PlotGeometry {
   if (id === INSECT.id) return generateInsect(canvas, settings, passIds);
   if (id === ISOMETRIC_MAZE.id) return generateIsometricMaze(canvas, settings, passIds);
   const bounds = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
@@ -874,6 +874,7 @@ export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: 
       return Math.sin(x / scale + seed * 0.013) * Math.PI + Math.cos(y / scale) * Math.PI;
     };
     for (let i = 0; i < particles; i += 1) {
+      if (i % Math.ceil(particles / 100) === 0) onProgress?.(i / particles, 'Tracing flow lines');
       let x = bounds.minX + random() * (bounds.maxX - bounds.minX);
       let y = bounds.minY + random() * (bounds.maxY - bounds.minY);
       const points: Point[] = [{ x, y }];
@@ -918,6 +919,7 @@ export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: 
       return colours[curve % colours.length]!;
     };
     for (let row = 0; row < rows; row += 1) {
+      onProgress?.(row / rows, 'Drawing tile rows');
       for (let column = 0; column < columns; column += 1) {
         const mirrorColumn = columns - 1 - column;
         const mirrorRow = rows - 1 - row;
@@ -967,6 +969,7 @@ export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: 
     const innerBase = Math.min(outerBase, Math.max(2, amplitude * 0.6 + parallelHalfWidth));
     const samples = 721 + Math.max(0, frequency - 10) * 32;
     for (let ring = 0; ring < rings; ring += 1) {
+      onProgress?.(ring / rings, 'Drawing guilloché rings');
       const ringBase = rings === 1 ? (outerBase + innerBase) / 2 : outerBase - ring * (outerBase - innerBase) / (rings - 1);
       for (let line = 0; line < lineCount; line += 1) {
         const lineOffset = (line - (lineCount - 1) / 2) * lineSpacing;
@@ -1035,11 +1038,12 @@ function pointInPolygon(point: Point, polygon: Point[]): boolean {
   return inside;
 }
 
-export function generateVectorLayers(layers: PlotLayer[]): PlotGeometry {
+export function generateVectorLayers(layers: PlotLayer[], onLayer?: (index: number, layer: PlotLayer) => void): PlotGeometry {
   const output: PlotPath[] = [];
   let index = 0;
-  for (const layer of layers) {
+  for (const [layerIndex, layer] of layers.entries()) {
     if (!layer.visible || !layer.sourcePaths?.length) continue;
+    onLayer?.(layerIndex, layer);
     const settings = { ...algorithmDefaults(layer.algorithmId), ...layer.algorithmSettings };
     const add = (points: Point[], passId = layer.passId, channel = 'primary', closed = false) => {
       if (points.length > 1) output.push({

@@ -9,7 +9,7 @@
 // the function says where that ground goes. Write any projection there.
 
 title("Looking glass")
-output({
+output({ ...(region || {
   width: "297mm",
   height: "210mm",
   scale: "1:14000000",
@@ -18,9 +18,19 @@ output({
   lng: 138.6,
   tileZoom: 7,
   padding: 0,
-  warp: {
+  }), warp: {
     grid: 64,
     remap: (p) => {
+      if (region) {
+        // Compress distance radially, keeping the picker edges and bearing.
+        const dx = p[0] - page.width / 2, dy = p[1] - page.height / 2
+        const distance = Math.hypot(dx, dy)
+        const radius = Math.min(page.width, page.height) / 2
+        if (!distance || distance >= radius) return p
+        const k = settings.far / settings.near
+        const factor = radius * Math.log(1 + k * distance / radius) / Math.log(1 + k) / distance
+        return [page.width / 2 + dx * factor, page.height / 2 + dy * factor]
+      }
       const rad = Math.PI / 180
       const c = world.center
       const g = page.toWorld(p)
@@ -56,11 +66,11 @@ draw({ id: "sea", from: fills.fill({ in: sea, pattern: "lines", spacing: "1.2mm"
 // Rivers and the main roads on the land.
 const rivers = lines.clip(lines.of(features.tiles("waterway:river")), water, { invert: true })
 draw({ id: "rivers", from: rivers, stroke: { color: BLUE, width: PEN } })
-const roads = lines.clip(lines.of(features.tiles("transportation:motorway,trunk")), water, { invert: true })
+const roads = lines.clip(lines.of(features.tiles(region ? "roads" : "transportation:motorway,trunk")), water, { invert: true })
 draw({ id: "roads", from: roads, stroke: { color: INK, width: PEN } })
 
 // The cities, as rings: magnified near Tokyo, pinpricks at the rim.
-const cities = areas.around(features.tiles("place:city"), "0.7mm")
+const cities = areas.around(features.tiles(region ? "place:city,town,village,suburb,quarter" : "place:city"), "0.7mm")
 draw({ id: "cities", from: lines.rings(cities), stroke: { color: INK, width: PEN } })
 compose.mask({ name: "cities_cover", from: cities, occludes: ["roads", "rivers"] })
 
@@ -70,10 +80,11 @@ const groundLine = (along) => {
   const points = Array.from({ length: 129 }, (_, i) => world.toPage(along(i / 128)))
   return lines.clip(lines.shape({ at: [0, 0], points, closed: false }), page.frame)
 }
-const STEP = settings.step
-const [S, N, W, E] = [20, 50, 120, 160]
+const span = region ? Math.max(page.width, page.height) * world.scale / 1000 / 111000 : 0
+const STEP = region ? span * settings.step / 16 : settings.step
+const [S, N, W, E] = region ? [world.center.lat - span, world.center.lat + span, world.center.lng - span / Math.cos(world.center.lat * Math.PI / 180), world.center.lng + span / Math.cos(world.center.lat * Math.PI / 180)] : [20, 50, 120, 160]
 /** @type {Lines[]} */
 const grid = []
-for (let lat = S; lat <= N; lat += STEP) grid.push(groundLine((t) => ({ lat, lng: W + (E - W) * t })))
-for (let lng = W; lng <= E; lng += STEP) grid.push(groundLine((t) => ({ lat: S + (N - S) * t, lng })))
+for (let lat = Math.max(-85, S); lat <= Math.min(85, N); lat += STEP) grid.push(groundLine((t) => ({ lat, lng: W + (E - W) * t })))
+for (let lng = W; lng <= E; lng += region ? STEP / Math.cos(world.center.lat * Math.PI / 180) : STEP) grid.push(groundLine((t) => ({ lat: S + (N - S) * t, lng })))
 draw({ id: "degrees", from: lines.join(...grid), stroke: { color: BLUE, width: PEN, style: "dash", dash: "0.6mm", gap: "0.6mm" } })
