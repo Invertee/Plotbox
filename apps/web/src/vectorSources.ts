@@ -183,6 +183,31 @@ function toPlotLayers(rawLayers: RawLayer[], passIds: string[]): PlotLayer[] {
   });
 }
 
+/** Drawland writes pen strokes as polylines in mm. Keep its exact vertices and empty margins. */
+export function drawlandLayers(svg: string, canvas: CanvasSettings, passIds: string[]): PlotLayer[] {
+  const document = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  const raw: RawLayer[] = [];
+  let index = 0;
+  for (const group of document.querySelectorAll('g[id]')) {
+    const paths: SourcePath[] = [];
+    for (const line of group.querySelectorAll('polyline')) {
+      const points = (line.getAttribute('points') ?? '').trim().split(/\s+/).map(pair => {
+        const [x, y] = pair.split(',').map(Number);
+        return { x: x! + canvas.marginMm, y: y! + canvas.marginMm };
+      });
+      if (points.length < 2 || points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) continue;
+      const closed = points.length > 3 && samePoint(points[0]!, points[points.length - 1]!);
+      if (closed) points.pop();
+      paths.push({ id: `drawland-${index++}`, points, closed });
+    }
+    raw.push({ name: group.id.replaceAll('_', ' '), category: 'drawland', paths });
+  }
+  const bounds = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
+  const layers = toPlotLayers(cropRawLayers(raw, bounds), passIds);
+  if (!layers.length) throw new Error('No plotter strokes in this region. Choose another style or location.');
+  return layers;
+}
+
 export function parseSvgLayers(svgText: string, canvas: CanvasSettings, passIds: string[], preserveViewport = false): PlotLayer[] {
   const parsed = new DOMParser().parseFromString(svgText, 'image/svg+xml');
   const parserError = parsed.querySelector('parsererror');

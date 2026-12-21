@@ -1,4 +1,5 @@
 import Fastify from 'fastify';
+import { registerPlotTools } from './plotTools.js';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
@@ -40,6 +41,7 @@ async function fluidNCFetch(url: URL, options: RequestInit, timeoutMs = FLUIDNC_
 const app = Fastify({ logger: true, bodyLimit: 128 * 1024 * 1024 });
 await app.register(cors, { origin: true });
 
+registerPlotTools(app);
 app.get('/api/health', async () => ({ ok: true }));
 app.get('/api/projects', async () => listProjects());
 app.get<{ Params: { id: string } }>('/api/projects/:id', async (request, reply) => {
@@ -50,7 +52,7 @@ app.get<{ Params: { id: string } }>('/api/projects/:id', async (request, reply) 
 app.post<{ Body: { name?: string; mode?: ProjectMode; canvas?: Partial<CanvasSettings> } }>('/api/projects', async (request, reply) => {
   const name = request.body?.name?.trim();
   const mode = request.body?.mode;
-  if (!name || !mode || !['generative', 'raster', 'svg', 'map', 'topography', 'isometric', 'linocut', 'engraving'].includes(mode)) return reply.code(400).send({ error: 'A name and valid mode are required' });
+  if (!name || !mode || !['generative', 'raster', 'svg', 'map', 'drawland', 'topography', 'isometric', 'linocut', 'engraving'].includes(mode)) return reply.code(400).send({ error: 'A name and valid mode are required' });
   const preset = request.body.canvas?.preset ?? 'A4';
   const orientation = request.body.canvas?.orientation ?? 'portrait';
   const custom: [number, number] = [request.body.canvas?.widthMm ?? 210, request.body.canvas?.heightMm ?? 297];

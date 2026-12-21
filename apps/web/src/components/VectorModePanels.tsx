@@ -1,11 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, FileCode2, MapPin, Plus, Search, Trash2 } from 'lucide-react';
 import { MAP_ANNOTATION_FONT_OPTIONS, VECTOR_ALGORITHMS, algorithmDefaults } from '@plotter/algorithms';
-import { makeId, type MapShape, type MapAnnotation, type PlotLayer, type ProjectState } from '@plotter/core';
+import { DRAWLAND_STYLES, makeId, type MapShape, type MapAnnotation, type PlotLayer, type ProjectState } from '@plotter/core';
 import { api } from '../api';
-import { glyphSvgToPaths, importedMapToLayers, parseSvgLayers, type MapSearchResult } from '../vectorSources';
+import { drawlandLayers, glyphSvgToPaths, importedMapToLayers, parseSvgLayers, type MapSearchResult } from '../vectorSources';
 import { loadGlyphLibrary } from './Glyphbox';
-import { MapRegionPicker, type MapBounds, type MapView } from './MapRegionPicker';
+import { dimensionsForBounds, MapRegionPicker, type MapBounds, type MapView } from './MapRegionPicker';
 
 type UpdateState = (update: Partial<ProjectState> | ((state: ProjectState) => ProjectState)) => void;
 
@@ -27,11 +27,16 @@ export function SvgSourcePanel({ state, updateState }: { state: ProjectState; up
   </div>;
 }
 
-export function MapSourcePanel({ state, updateState, relief = false }: { state: ProjectState; updateState: UpdateState; relief?: boolean }) {
+export function MapSourcePanel({ state, updateState, relief = false, drawland = false }: { state: ProjectState; updateState: UpdateState; relief?: boolean; drawland?: boolean }) {
   const [results, setResults] = useState<MapSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
+  const drawlandRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => drawlandRequest.current?.abort(), [state.canvas.widthMm, state.canvas.heightMm, state.canvas.marginMm]);
+  const style = state.mapSettings.drawlandStyle ?? 'pen-atlas';
+  const spacingMm = state.mapSettings.drawlandSpacingMm ?? 0.8;
+  const bearing = state.mapSettings.bearing ?? 0;
   const dataSource = relief ? (state.mapSettings.dataSource === 'terrain' ? 'terrain' : 'both') : state.mapSettings.dataSource ?? (state.mapSettings.includeTopography ? 'both' : 'openstreetmap');
   const view: MapView = { latitude: state.mapSettings.latitude ?? 54.5973, longitude: state.mapSettings.longitude ?? -5.9301, zoom: state.mapSettings.zoom ?? 14 };
   const search = async (event: React.FormEvent) => {
@@ -47,6 +52,40 @@ export function MapSourcePanel({ state, updateState, relief = false }: { state: 
   };
   const downloadRegion = async (bounds: MapBounds) => {
     setDownloading(true); setError('');
+    if (drawland) {
+      const controller = new AbortController();
+      drawlandRequest.current = controller;
+      try {
+        const { canvas } = state;
+        const widthMm = canvas.widthMm - 2 * canvas.marginMm;
+        const heightMm = canvas.heightMm - 2 * canvas.marginMm;
+        const scale = dimensionsForBounds(bounds).widthKm * 1_000_000 / widthMm;
+        const { svg } = await api.drawland({ style, bearing, latitude: view.latitude, longitude: view.longitude, widthMm, heightMm, scale, spacingMm }, controller.signal);
+        if (controller.signal.aborted) return;
+        const layers = drawlandLayers(svg, canvas, state.passes.map(pass => pass.id));
+        updateState(current => {
+          const passIds = current.passes.map(pass => pass.id);
+          return {
+            ...current,
+            layers: layers.map((layer, index) => ({
+              ...layer,
+              passId: passIds[index % passIds.length]!,
+              secondaryPassId: passIds[(index + 1) % passIds.length]!,
+            })),
+            sourceName: `${DRAWLAND_STYLES[style]} · ${state.mapSettings.query.trim() || 'Selected region'}`,
+            sourceAttribution: 'Drawland · OpenFreeMap · © OpenStreetMap contributors · ODbL',
+            mapSettings: { ...current.mapSettings, bounds, importedShape: 'rectangle' },
+            algorithmId: 'vector.layers',
+          };
+        });
+      } catch (value) {
+        setError(controller.signal.aborted ? 'Paper size changed. Download the region again.' : value instanceof Error ? value.message : String(value));
+      } finally {
+        drawlandRequest.current = null;
+        setDownloading(false);
+      }
+      return;
+    }
     // Locking a new area intentionally discards the previous map before the request starts.
     updateState({ layers: relief ? state.layers : [], sourceName: undefined, sourceAttribution: undefined, mapSettings: { ...state.mapSettings, terrain: undefined, bounds: undefined }, geometry: { paths: [], generatedAt: new Date().toISOString(), generator: 'none' } });
     try {
@@ -65,9 +104,22 @@ export function MapSourcePanel({ state, updateState, relief = false }: { state: 
   return <div className="stack">
     <form className="map-search" onSubmit={(event) => void search(event)}><label>Place or address<input value={state.mapSettings.query} placeholder="e.g. Belfast City Hall" onChange={(event) => updateState({ mapSettings: { ...state.mapSettings, query: event.target.value } })} /></label><button className="button primary" disabled={searching}><Search size={15} /> {searching ? 'Searching…' : 'Search'}</button></form>
     {results.length > 0 && <div className="map-results">{results.map((result) => <button type="button" key={result.id} onClick={() => selectResult(result)}><MapPin /><span><strong>{result.displayName}</strong><small>{result.type} · show on map</small></span></button>)}</div>}
+    {drawland ? <>
+      <label>Map style<select disabled={downloading} value={style} onChange={event => updateState({ mapSettings: { ...state.mapSettings, drawlandStyle: event.target.value as typeof style } })}>
+        {Object.entries(DRAWLAND_STYLES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>
+      {style === 'pen-atlas' && <label>Fill spacing · {spacingMm} mm
+        <input type="range" min="0.3" max="5" step="0.1" value={spacingMm} disabled={downloading}
+          onChange={event => updateState({ mapSettings: { ...state.mapSettings, drawlandSpacingMm: Number(event.target.value) } })} />
+      </label>}
+      <label>Bearing (degrees clockwise)<input type="number" min="-180" max="180" disabled={downloading} value={bearing}
+        onChange={event => updateState({ mapSettings: { ...state.mapSettings, bearing: Number(event.target.value) } })} /></label>
+      <small>Download to apply the style and bearing. The picker shows north up.</small>
+    </> : <>
     <div className={`map-data-options ${dataSource === 'openstreetmap' ? 'osm-only' : ''}`}><label>Download<select value={dataSource} onChange={(event) => { const next = event.target.value as typeof dataSource; updateState({ mapSettings: { ...state.mapSettings, dataSource: next, includeTopography: next !== 'openstreetmap' } }); }}><option value="both">OSM + terrain</option><option value="terrain">Terrain only</option>{!relief && <option value="openstreetmap">OpenStreetMap only</option>}</select></label>{!relief && dataSource !== 'openstreetmap' && <label>Contour interval<select value={state.mapSettings.contourInterval ?? 10} onChange={(event) => updateState({ mapSettings: { ...state.mapSettings, contourInterval: Number(event.target.value) } })}><option value={5}>5 m</option><option value={10}>10 m</option><option value={20}>20 m</option><option value={25}>25 m</option><option value={50}>50 m</option><option value={100}>100 m</option><option value={200}>200 m</option></select></label>}<small>{relief ? 'Downloads real elevations. Choose OSM + terrain to include lakes and rivers.' : dataSource === 'terrain' ? 'Only plot-ready elevation contours will be downloaded.' : dataSource === 'openstreetmap' ? 'Only OSM vectors. Large areas automatically omit buildings and minor roads.' : 'OSM and contours together. Large areas automatically omit buildings and minor roads.'}</small></div>
     <label>Region shape<select value={state.mapSettings.shape ?? 'rectangle'} disabled={downloading} onChange={event => updateState({ mapSettings: { ...state.mapSettings, shape: event.target.value as MapShape } })}><option value="rectangle">Rectangle · paper proportions</option><option value="square">Square</option><option value="circle">Circle</option></select></label>
     <small>The shape applies when you download a region.</small>
+    </>}
     <MapRegionPicker shape={state.mapSettings.shape} view={view} aspect={Math.max(0.1, (state.canvas.widthMm - state.canvas.marginMm * 2) / Math.max(1, state.canvas.heightMm - state.canvas.marginMm * 2))} busy={downloading} hasImport={Boolean(state.sourceName)} onChange={(next) => updateState({ mapSettings: { ...state.mapSettings, ...next } })} onDownload={(bounds) => void downloadRegion(bounds)} />
     {state.sourceName && <div className="source-summary"><strong>{state.sourceName}</strong><span>{relief && state.mapSettings.terrain ? `${state.mapSettings.terrain.width} × ${state.mapSettings.terrain.height} elevation samples` : `${state.layers.reduce((total, layer) => total + (layer.sourcePaths?.length ?? 0), 0).toLocaleString()} map features in ${state.layers.length} layers`}</span></div>}
     {error && <div className="notice error">{error}</div>}

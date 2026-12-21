@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 
 # Build the React client and Fastify server for the target add-on architecture.
-FROM node:24-alpine AS build
+FROM node:24-bookworm-slim AS build
 
 WORKDIR /app
 
 # better-sqlite3 builds a native module for the architecture being built.
-RUN apk add --no-cache python3 make g++
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates
 
 COPY package.json package-lock.json ./
 COPY apps/server/package.json apps/server/package.json
@@ -19,8 +19,9 @@ RUN npm ci
 
 COPY . .
 RUN npm run build && npm prune --omit=dev
+RUN node -e "require('drawland'); require('deoverlap')"
 
-FROM node:24-alpine
+FROM node:24-bookworm-slim
 
 ARG BUILD_VERSION=0.1.0
 ARG BUILD_ARCH
@@ -34,8 +35,8 @@ ENV NODE_ENV=production \
     PORT=8787 \
     PLOTTER_DATABASE=/data/plotter.sqlite
 
-# libstdc++ is required by the native better-sqlite3 module.
-RUN apk add --no-cache libstdc++
+# The map and overlap engines use glibc. Drawland downloads tiles over HTTPS.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/apps/server/dist ./apps/server/dist
 COPY --from=build /app/apps/web/dist ./apps/web/dist

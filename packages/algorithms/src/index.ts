@@ -1,4 +1,7 @@
 import { hatchSourcePath } from './vectorHatching';
+import { INSECT, generateInsect } from './insects';
+export { INSECT, generateInsect } from './insects';
+export { PALETTES as insectPalettes, newSpecimenName } from './vendor/insectdraw.js';
 import { TEXT_DESIGN } from './textDesign';
 export { TEXT_DESIGN, generateTextDesign } from './textDesign';
 import { ISOMETRIC_MAZE, generateIsometricMaze } from './isometricMaze';
@@ -41,6 +44,7 @@ export interface AlgorithmDefinition {
 
 export const ALGORITHMS: AlgorithmDefinition[] = [
   TEXT_DESIGN,
+  INSECT,
   ISOMETRIC_MAZE,
   { id: 'raster.straight-lines', name: 'Straight line sketch', group: 'raster', worker: true, controls: [
     { key: 'lineDensity', label: 'Lines', type: 'range', min: 0.2, max: 3, step: 0.1, default: 1.2 },
@@ -814,6 +818,7 @@ function stippleMarkPaths(point: Point, size: number, style: string): Point[][] 
 }
 
 export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: Record<string, number | string | boolean>, passIds: string[]): PlotGeometry {
+  if (id === INSECT.id) return generateInsect(canvas, settings, passIds);
   if (id === ISOMETRIC_MAZE.id) return generateIsometricMaze(canvas, settings, passIds);
   const bounds = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
   const primary = passIds[0] ?? 'pass-1';
@@ -1032,7 +1037,10 @@ export function generateVectorLayers(layers: PlotLayer[]): PlotGeometry {
     if (!layer.visible || !layer.sourcePaths?.length) continue;
     const settings = { ...algorithmDefaults(layer.algorithmId), ...layer.algorithmSettings };
     const add = (points: Point[], passId = layer.passId, channel = 'primary', closed = false) => {
-      if (points.length > 1) output.push({ id: `vector-${index++}`, points, passId, layerId: layer.id, channel, closed });
+      if (points.length > 1) output.push({
+        id: `vector-${index++}`, points, passId, layerId: layer.id, channel, closed,
+        ...(layer.sourceCategory === 'drawland' ? { preserveGaps: true } : {}),
+      });
     };
     if (layer.algorithmId === 'vector.outline') {
       layer.sourcePaths.forEach((source) => add(source.points, layer.passId, 'outline', source.closed));

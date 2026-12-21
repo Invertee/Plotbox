@@ -13,7 +13,7 @@ const DISTANCE_EPSILON = 0.000001;
 type ScheduledPaintPath = { path: PlotPath; reloadBefore: boolean };
 type BladeDirectionGroup = { angle: number; paths: PlotPath[] };
 
-function finitePathSegments(path: PlotPath): PlotPath[] {
+export function finitePathSegments(path: PlotPath): PlotPath[] {
   const segments: PlotPath[] = [];
   let points: Point[] = [];
   let segmentIndex = 0;

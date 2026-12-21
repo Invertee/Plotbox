@@ -1,4 +1,4 @@
-export type ProjectMode = 'generative' | 'raster' | 'svg' | 'map' | 'topography' | 'isometric' | 'linocut' | 'engraving';
+export type ProjectMode = 'generative' | 'raster' | 'svg' | 'map' | 'drawland' | 'topography' | 'isometric' | 'linocut' | 'engraving';
 export type Orientation = 'portrait' | 'landscape';
 export type PaperPreset = 'A5' | 'A4' | 'A3' | 'A2' | 'custom';
 export type PaperColour = 'white' | 'black' | 'grey' | 'blue' | 'navy';
@@ -246,7 +246,32 @@ export interface PlotLayer {
 
 export type MapShape = 'rectangle' | 'square' | 'circle';
 
+export const DRAWLAND_STYLES = {
+  postcard: 'Postcard',
+  'city-grain': 'City Grain',
+  'napkin-sketch': 'Napkin Sketch',
+  'beton-brut': 'Béton Brut',
+  'tree-line': 'Tree Line',
+  'salt-and-stone': 'Salt and Stone',
+  'lead-line': 'Lead Line',
+  'pen-atlas': 'Pen Atlas · adjustable fills',
+} as const;
+
+export interface DrawlandRequest {
+  style: keyof typeof DRAWLAND_STYLES;
+  spacingMm?: number;
+  latitude: number;
+  longitude: number;
+  widthMm: number;
+  heightMm: number;
+  scale: number;
+  bearing: number;
+}
+
 export interface MapSettings {
+  drawlandStyle?: DrawlandRequest['style'];
+  drawlandSpacingMm?: number;
+  bearing?: number;
   shape?: MapShape;
   /** Shape of the last successful download, independent of the next selection. */
   importedShape?: MapShape;
@@ -389,6 +414,8 @@ export interface GCodeSettings {
   origin: 'top-left' | 'bottom-left';
   flipHorizontal?: boolean;
   flipVertical?: boolean;
+  deoverlap?: boolean;
+  deoverlapToleranceMm?: number;
   travelFeed: number;
   /** Maximum gap (in mm) between smoothly aligned paths that may be plotted without lifting. */
   pathJoinTolerance?: number;
@@ -485,13 +512,13 @@ export function createDefaultState(mode: ProjectMode, canvas: CanvasSettings): P
     pens.splice(0, pens.length, ...reliefLayers().map((layer, i) => defaultPen(`relief-pen-${i}`, layer.name, colours[i]!)));
     passes.splice(0, passes.length, ...reliefLayers().map((layer, i) => ({ id: layer.passId, name: layer.name, penId: pens[i]!.id, enabled: true })));
   }
-  const initialAlgorithm = mode === 'topography' ? 'topography.relief' : mode === 'isometric' ? 'isometric.city' : mode === 'engraving' ? 'raster.tonal-area-fill' : mode === 'raster' ? 'raster.hatch' : mode === 'svg' || mode === 'map' || mode === 'linocut' ? 'vector.layers' : 'generative.test-pattern';
+  const initialAlgorithm = mode === 'topography' ? 'topography.relief' : mode === 'isometric' ? 'isometric.city' : mode === 'engraving' ? 'raster.tonal-area-fill' : mode === 'raster' ? 'raster.hatch' : mode === 'svg' || mode === 'map' || mode === 'drawland' || mode === 'linocut' ? 'vector.layers' : 'generative.test-pattern';
   return {
     canvas,
     border: { ...DEFAULT_BORDER, passId: passes[0]!.id },
     pens,
     passes,
-    layers: mode === 'topography' ? reliefLayers() : mode === 'isometric' ? isometricLayers() : [{ id: 'layer-1', name: 'Artwork', visible: true, algorithmId: mode === 'svg' || mode === 'map' || mode === 'linocut' ? 'vector.outline' : initialAlgorithm, passId: passes[0]!.id }],
+    layers: mode === 'topography' ? reliefLayers() : mode === 'isometric' ? isometricLayers() : [{ id: 'layer-1', name: 'Artwork', visible: true, algorithmId: mode === 'svg' || mode === 'map' || mode === 'drawland' || mode === 'linocut' ? 'vector.outline' : initialAlgorithm, passId: passes[0]!.id }],
     geometry: { paths: [], generatedAt: new Date(0).toISOString(), generator: 'none' },
     algorithmId: initialAlgorithm,
     algorithmSettings: {},

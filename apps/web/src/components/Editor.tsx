@@ -13,6 +13,7 @@ import { FluidNCControlDialog } from './FluidNC';
 import { ReliefPanel } from './ReliefPanel';
 import { IsometricPanel } from './IsometricPanel';
 import { IsometricCanvasEditor } from './IsometricCanvasEditor';
+import { InsectPanel } from './InsectPanel';
 import { ColourSeparationPanel } from './ColourSeparationPanel';
 import { loadFluidNCSettings, type FluidNCPosition } from '../fluidnc';
 
@@ -187,7 +188,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       const legacyMapCentre = loaded.state.sourceName && savedMapSettings?.latitude !== undefined && savedMapSettings.longitude !== undefined
         ? { north: savedMapSettings.latitude, south: savedMapSettings.latitude, east: savedMapSettings.longitude, west: savedMapSettings.longitude }
         : undefined;
-      loaded.state.mapSettings = { shape: savedMapSettings?.shape, importedShape: savedMapSettings?.importedShape, relief: savedMapSettings?.relief, terrain: savedMapSettings?.terrain, query: savedMapSettings?.query ?? '', radiusKm: savedMapSettings?.radiusKm ?? 1, dataSource, includeTopography: dataSource !== 'openstreetmap', contourInterval: savedMapSettings?.contourInterval ?? 10, latitude: savedMapSettings?.latitude, longitude: savedMapSettings?.longitude, zoom: savedMapSettings?.zoom ?? 14, bounds: savedMapSettings?.bounds ?? legacyMapCentre };
+      loaded.state.mapSettings = { drawlandStyle: savedMapSettings?.drawlandStyle, drawlandSpacingMm: savedMapSettings?.drawlandSpacingMm, bearing: savedMapSettings?.bearing, shape: savedMapSettings?.shape, importedShape: savedMapSettings?.importedShape, relief: savedMapSettings?.relief, terrain: savedMapSettings?.terrain, query: savedMapSettings?.query ?? '', radiusKm: savedMapSettings?.radiusKm ?? 1, dataSource, includeTopography: dataSource !== 'openstreetmap', contourInterval: savedMapSettings?.contourInterval ?? 10, latitude: savedMapSettings?.latitude, longitude: savedMapSettings?.longitude, zoom: savedMapSettings?.zoom ?? 14, bounds: savedMapSettings?.bounds ?? legacyMapCentre };
       loaded.state.mapTitle = { enabled: false, text: '', position: 'top', font: 'single-line', titleSizeMm: 8, showCoordinates: false, subtitleSizeMm: 3, passId: loaded.state.passes[0]?.id ?? '', ...loaded.state.mapTitle };
       const mapGlyphs = loadGlyphLibrary().assets.filter((asset) => asset.kind === 'map');
       const defaultGlyph = mapGlyphs.find((asset) => asset.id === 'starter-map-pin') ?? mapGlyphs[0];
@@ -236,6 +237,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   const colourPensKey = algorithmId === 'raster.colour-separation' ? JSON.stringify({ passes: project?.state.passes, pens: project?.state.pens.map(p => ({ id: p.id, widthMm: p.widthMm })) }) : '';
   const scribblePenKey = algorithmId === 'raster.continuous-scribble' || algorithmId === 'raster.paint-scribble' || algorithmId === 'raster.straight-lines' ? JSON.stringify({ passes: project?.state.passes.map(p => ({ id: p.id, penId: p.penId })), pens: project?.state.pens.map(p => ({ id: p.id, widthMm: p.widthMm })) }) : '';
   const projectMode = project?.mode;
+  const isMap = projectMode === 'map' || projectMode === 'drawland';
   const renderSignature = useMemo(() => JSON.stringify({ projectId, algorithmId, settingsKey, preprocessKey, placementKey, turtlePlacementKey, sourceImage, canvasKey, passIds, layersKey, annotationsKey, mapTitleKey, isometricKey, projectMode, redrawNonce, colourKey, colourPensKey, scribblePenKey }), [projectId, algorithmId, settingsKey, preprocessKey, placementKey, turtlePlacementKey, sourceImage, canvasKey, passIds, layersKey, annotationsKey, mapTitleKey, isometricKey, projectMode, redrawNonce, colourKey, colourPensKey, scribblePenKey]);
   const outputGeometry = useMemo(() => project ? applyPlotBorder(project.state.geometry, project.state.canvas, project.state.border) : undefined, [project?.state.geometry, project?.state.canvas, project?.state.border]);
   const drawingLength = useMemo(() => outputGeometry?.paths.reduce((total, item) => total + pathLength(item), 0) ?? 0, [outputGeometry]);
@@ -255,11 +257,11 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     const isCurrentRender = () => jobId === renderJob.current && latestRenderSignature.current === renderSignature;
     const timer = window.setTimeout(async () => {
       const state = project.state;
-      if (project.mode === 'svg' || project.mode === 'map' || project.mode === 'linocut') {
-        if (!state.layers.some((layer) => layer.sourcePaths?.length)) { setRender({ active: false, value: 0, message: project.mode === 'map' ? 'Search for a place and import map data.' : 'Import an SVG to create layers.' }); return; }
+      if (project.mode === 'svg' || isMap || project.mode === 'linocut') {
+        if (!state.layers.some((layer) => layer.sourcePaths?.length)) { setRender({ active: false, value: 0, message: isMap ? 'Search for a place and import map data.' : 'Import an SVG to create layers.' }); return; }
         setRender({ active: true, value: 0.45, message: 'Applying layer treatments' });
         const result = generateVectorLayers(state.layers);
-        if (project.mode === 'map') {
+        if (isMap) {
           const annotations = state.mapAnnotations ?? [];
           const maskedMap = maskPathsBehindMapTitle(maskPathsBehindMapAnnotations(result.paths, annotations, state.canvas), state.mapTitle, state.mapSettings.bounds, state.canvas);
           result.paths = [...maskedMap, ...generateMapAnnotations(annotations, state.canvas).paths, ...generateMapTitle(state.mapTitle, state.mapSettings.bounds, state.canvas).paths];
@@ -351,11 +353,11 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {project.mode === 'generative' && <p className="panel-copy">Seeded generators create reproducible vector paths directly in paper coordinates.</p>}
         {(project.mode === 'svg' || project.mode === 'linocut') && <SvgSourcePanel state={state} updateState={updateState} />}
         {project.mode === 'linocut' && <div className="notice">Use open SVG strokes where possible. The exporter lifts a straight blade, groups each cut by its nearest direction, parks, and pauses for manual blade rotation.</div>}
-        {(project.mode === 'map' || project.mode === 'topography') && <MapSourcePanel state={state} updateState={updateState} relief={project.mode === 'topography'} />}
+        {(isMap || project.mode === 'topography') && <MapSourcePanel drawland={project.mode === 'drawland'} state={state} updateState={updateState} relief={project.mode === 'topography'} />}
       </Panel>
       {project.mode === 'topography' && <Panel title="Terrain & colour passes" open><ReliefPanel state={state} updateState={updateState} /></Panel>}
-      {(project.mode === 'map' || project.mode === 'topography') && <Panel title="Map title"><MapTitlePanel state={state} updateState={updateState} /></Panel>}
-      {project.mode === 'map' && <Panel title="Annotations" open><MapAnnotationPanel state={state} updateState={updateState} /></Panel>}
+      {(isMap || project.mode === 'topography') && <Panel title="Map title"><MapTitlePanel state={state} updateState={updateState} /></Panel>}
+      {isMap && <Panel title="Annotations" open><MapAnnotationPanel state={state} updateState={updateState} /></Panel>}
       {(project.mode === 'raster' || project.mode === 'engraving') && state.algorithmId !== 'raster.colour-separation' && <Panel title="Image preprocessing">
         <RangeField label="Brightness" value={state.preprocess.brightness} min={-100} max={100} onChange={(value) => updateState({ preprocess: { ...state.preprocess, brightness: value } })} />
         <RangeField label="Contrast" value={state.preprocess.contrast} min={-100} max={100} onChange={(value) => updateState({ preprocess: { ...state.preprocess, contrast: value } })} />
@@ -367,6 +369,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       </Panel>}
       {(project.mode === 'raster' || project.mode === 'engraving' || project.mode === 'generative') && <Panel title={project.mode === 'engraving' ? 'Engraving pattern' : project.mode === 'raster' ? 'Vectorisation' : 'Generator'} open>
         <label>Algorithm<select value={state.algorithmId} onChange={(event) => updateAlgorithm(event.target.value)}>{algorithms.map((algorithm) => <option value={algorithm.id} key={algorithm.id}>{algorithm.name}</option>)}</select></label>
+        {state.algorithmId === 'generative.insectdraw' && <InsectPanel state={state} updateState={updateState} />}
         {state.algorithmId === 'generative.text' && <p className="panel-copy">Text wraps at the safe margins and scales down to fit the page when needed. Unsupported characters plot as question marks.</p>}
         {state.algorithmId === 'generative.isometric-maze' && <><p className="panel-copy">Connected terraces, stairways and tower rooftops form a seeded city maze. Gaps separate unconnected terraces; monuments mark dead ends. Start at S and reach E. Zero extra connections gives a single solution; increase it to add alternate routes.</p><p className="panel-copy">Rotation and viewing elevation preserve the map. Use 90° elevation for a plan view. The first pen draws architecture, the second draws landmarks, and the third draws the optional dashed solution (falling back to the available pens). Foreground buildings hide paths behind them in both preview and export.</p><button className="button quiet full" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, seed: Math.floor(Math.random() * 999999) + 1 })}><RefreshCw size={15} /> New maze seed</button><div className="field-row compact"><button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, rotation: 45, elevation: 35 })}>Isometric view</button><button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, rotation: 0, elevation: 90 })}>Plan view</button></div></>}
         {state.algorithmId === 'raster.continuous-scribble' && <p className="panel-copy">One flowing line forms irregular, overlapping loops across the image, including highlights. Optional under-colour passes use solid colour-separated fills and are plotted before the main scribble; set their thicker pen widths and calibration under Pens &amp; passes. Lower Fine detail size preserves smaller features. Skip white / pale areas lifts the scribble pen across gaps.</p>}
@@ -387,7 +390,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         <button className="button quiet full" onClick={() => changeAlgorithmSettings(algorithmDefaults(state.algorithmId))}><RefreshCw size={15} /> Reset {project.mode === 'raster' ? 'vectorisation' : 'generator'} settings</button>
       </Panel>}
       {state.algorithmId === 'raster.colour-separation' && <Panel title="Colours & pieces" open><ColourSeparationPanel state={state} updateState={updateState} selected={selectedRegion} setSelected={setSelectedRegion} engraving={project.mode === 'engraving'} /></Panel>}
-      {(project.mode === 'svg' || project.mode === 'map' || project.mode === 'linocut') && <Panel title="Layers & treatments" open><VectorLayerEditor state={state} updateState={updateState} /></Panel>}
+      {(project.mode === 'svg' || isMap || project.mode === 'linocut') && <Panel title="Layers & treatments" open><VectorLayerEditor state={state} updateState={updateState} /></Panel>}
       <Panel title="Paper & safe area">
         <div className="field-row"><label>Width (mm)<input type="number" min="20" value={state.canvas.widthMm} onChange={(event) => updateState({ canvas: { ...state.canvas, preset: 'custom', widthMm: Number(event.target.value) } })} /></label><label>Height (mm)<input type="number" min="20" value={state.canvas.heightMm} onChange={(event) => updateState({ canvas: { ...state.canvas, preset: 'custom', heightMm: Number(event.target.value) } })} /></label></div>
         <label>Paper colour<select value={state.canvas.paperColour ?? 'white'} onChange={(event) => updateState({ canvas: { ...state.canvas, paperColour: event.target.value as PaperColour } })}><option value="white">White</option><option value="black">Black</option><option value="grey">Grey</option><option value="blue">Blue</option><option value="navy">Navy</option></select></label>
@@ -787,6 +790,12 @@ function GCodeDrawer({ projectName, state, updateState, onOpenControl, onClose }
       <label>Coordinate origin<select value={state.gcode.origin} onChange={(event) => updateState({ gcode: { ...state.gcode, origin: event.target.value as 'top-left' | 'bottom-left' } })}><option value="bottom-left">Bottom-left</option><option value="top-left">Top-left</option></select></label>
       <label className="check-field"><input type="checkbox" checked={state.gcode.flipHorizontal ?? false} onChange={(event) => updateState({ gcode: { ...state.gcode, flipHorizontal: event.target.checked } })} /> Flip horizontally</label>
       <label className="check-field"><input type="checkbox" checked={state.gcode.flipVertical ?? false} onChange={(event) => updateState({ gcode: { ...state.gcode, flipVertical: event.target.checked } })} /> Flip vertically</label>
+      <label className="check-field"><input type="checkbox" checked={state.gcode.deoverlap ?? false} onChange={event => updateState({ gcode: { ...state.gcode, deoverlap: event.target.checked } })} /> Remove overlaps within each pen pass</label>
+      {state.gcode.deoverlap && <label>Overlap tolerance (mm)
+        <input type="number" min="0.01" max="2" step="0.01" value={state.gcode.deoverlapToleranceMm ?? 0.1}
+          onChange={event => updateState({ gcode: { ...state.gcode, deoverlapToleranceMm: Number(event.target.value) } })} />
+        <small>Trims parallel strokes within this distance. Applies to pens only.</small>
+      </label>}
       <div className="field-row"><label>Travel feed<input type="number" value={state.gcode.travelFeed} onChange={(event) => updateState({ gcode: { ...state.gcode, travelFeed: Number(event.target.value) } })} /></label><label>Join gap (mm)<input type="number" min="0" step="0.01" value={state.gcode.pathJoinTolerance ?? 0.15} onChange={(event) => updateState({ gcode: { ...state.gcode, pathJoinTolerance: Math.max(0, Number(event.target.value)) } })} /></label></div>
       <div className="field-row"><label>Park X<input type="number" value={state.gcode.parkX} onChange={(event) => updateState({ gcode: { ...state.gcode, parkX: Number(event.target.value) } })} /></label><label>Park Y<input type="number" value={state.gcode.parkY} onChange={(event) => updateState({ gcode: { ...state.gcode, parkY: Number(event.target.value) } })} /></label></div>
       <label className="check-field"><input type="checkbox" checked={state.gcode.pauseBetweenPasses} onChange={(event) => updateState({ gcode: { ...state.gcode, pauseBetweenPasses: event.target.checked } })} /> Pause between tool passes</label>

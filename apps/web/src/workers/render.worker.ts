@@ -4,7 +4,7 @@ import { calculateImagePlacement, drawableBounds, type Bounds } from '@plotter/g
 import { generateRelief, generateIsometric, addPaintPressure, generateSpiroglyph, generateSpiralBlocks, generateScanlines, generateColourSeparation, generateColourTonalAreaFill, generateScribbleColourUnderlay, generateTonalAreaFill, traceRasterContours, generateContinuousScribble, generateStraightLinePortrait } from '@plotter/algorithms';
 import { turtleDraw } from 'turtletoy';
 import { generateIsometricMaze } from '@plotter/algorithms';
-import { TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
+import { INSECT, generateInsect, TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
 
 type Job = {
   terrain?: TerrainData;
@@ -491,6 +491,11 @@ scope.onmessage = async (event: MessageEvent<Job>) => {
   const job = event.data;
   try {
     progress(job.jobId, 0.01, 'Starting render');
+    if (job.algorithmId === INSECT.id) {
+      const result = generateInsect(job.canvas, job.settings, job.passIds);
+      scope.postMessage({ type: 'complete', jobId: job.jobId, result });
+      return;
+    }
     if (job.algorithmId === TEXT_DESIGN.id) {
       const result = await generateTextDesign(job.canvas, job.settings, job.passIds);
       scope.postMessage({ type: 'complete', jobId: job.jobId, result });
