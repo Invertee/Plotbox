@@ -1,6 +1,6 @@
 export type ProjectMode = 'generative' | 'raster' | 'svg' | 'map' | 'topography' | 'isometric' | 'linocut' | 'engraving';
 export type Orientation = 'portrait' | 'landscape';
-export type PaperPreset = 'A4' | 'A3' | 'A2' | 'custom';
+export type PaperPreset = 'A5' | 'A4' | 'A3' | 'A2' | 'custom';
 export type PaperColour = 'white' | 'black' | 'grey' | 'blue' | 'navy';
 export type BorderPattern = 'straight' | 'waves' | 'dotted' | 'scallops';
 
@@ -387,6 +387,8 @@ export const DEFAULT_TURTLE_PLACEMENT: TurtlePlacementSettings = {
 
 export interface GCodeSettings {
   origin: 'top-left' | 'bottom-left';
+  flipHorizontal?: boolean;
+  flipVertical?: boolean;
   travelFeed: number;
   /** Maximum gap (in mm) between smoothly aligned paths that may be plotted without lifting. */
   pathJoinTolerance?: number;
@@ -441,6 +443,7 @@ export interface Project extends ProjectSummary {
 }
 
 export const PAPER_SIZES: Record<Exclude<PaperPreset, 'custom'>, [number, number]> = {
+  A5: [148, 210],
   A4: [210, 297],
   A3: [297, 420],
   A2: [420, 594],

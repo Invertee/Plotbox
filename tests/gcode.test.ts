@@ -18,6 +18,28 @@ const geometry: PlotGeometry = { generator: 'test', generatedAt: '', paths: [
 const settings: GCodeSettings = { origin: 'bottom-left', travelFeed: 5000, parkX: 0, parkY: 0, pauseBetweenPasses: true, pauseCommand: 'M0', includeComments: true };
 
 describe('G-code output', () => {
+  it.each([
+    { origin: 'top-left', horizontal: true, vertical: false, split: false, points: [[118, 40], [98, 60]] },
+    { origin: 'top-left', horizontal: false, vertical: true, split: true, points: [[30, 170], [50, 150]] },
+    { origin: 'bottom-left', horizontal: true, vertical: true, split: true, points: [[118, 40], [98, 60]] },
+  ] as const)('reflects only artwork with $origin origin (horizontal=$horizontal, vertical=$vertical)', ({ origin, horizontal, vertical, split, points }) => {
+    const [document] = generateGCode('Flipped', geometry, [passes[1]!], pens, {
+      ...settings, origin, flipHorizontal: horizontal, flipVertical: vertical, parkX: 7, parkY: 9,
+    }, { widthMm: 148, heightMm: 210 }, split);
+    const vertices = document!.content.match(/^G[01] X\d+ Y\d+/gm);
+    expect(vertices?.slice(0, 2).map((line) => line.slice(3))).toEqual(expect.arrayContaining(points.map(([x, y]) => `X${x} Y${y}`)));
+    expect(vertices?.at(-1)).toBe('G0 X7 Y9');
+    expect(geometry.paths[1]?.points).toEqual([{ x: 30, y: 40 }, { x: 50, y: 60 }]);
+  });
+
+  it('calculates blade angles from reflected artwork', () => {
+    const blade: PenProfile = { ...pens[0]!, mediaType: 'blade', bladeAngleStep: 15 };
+    const [document] = generateGCode('Flipped', geometry, [passes[0]!], [blade], {
+      ...settings, flipHorizontal: true,
+    }, { widthMm: 148, heightMm: 210 });
+    expect(document?.content).toContain('Rotate straight blade to 45 degrees from +X');
+  });
+
   it('pauses for manual rotary power only while safely lifted', () => {
     const rotary: PenProfile = { ...pens[0]!, mediaType: 'rotary', name: 'Dremel', zUp: 3, zDown: -0.1, xyFeed: 300, rotaryControl: 'manual' };
     const [document] = generateGCode('Tile', { ...geometry, paths: [geometry.paths[0]!] }, [passes[0]!], [rotary], settings, 100);

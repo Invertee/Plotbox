@@ -1,4 +1,6 @@
 import { hatchSourcePath } from './vectorHatching';
+import { TEXT_DESIGN } from './textDesign';
+export { TEXT_DESIGN, generateTextDesign } from './textDesign';
 import { ISOMETRIC_MAZE, generateIsometricMaze } from './isometricMaze';
 export { ISOMETRIC_MAZE, generateIsometricMaze, buildIsometricMaze } from './isometricMaze';
 export type { MazeCell, IsometricMazeLayout } from './isometricMaze';
@@ -21,6 +23,10 @@ export type ControlDefinition = {
   step?: number;
   unit?: string;
   options?: { value: string; label: string }[];
+  optionGroups?: { label: string; options: { value: string; label: string }[] }[];
+  rows?: number;
+  maxLength?: number;
+  spellCheck?: boolean;
   visibleWhen?: { key: string; value: number | string | boolean };
   default: number | string | boolean;
 };
@@ -34,6 +40,7 @@ export interface AlgorithmDefinition {
 }
 
 export const ALGORITHMS: AlgorithmDefinition[] = [
+  TEXT_DESIGN,
   ISOMETRIC_MAZE,
   { id: 'raster.straight-lines', name: 'Straight line sketch', group: 'raster', worker: true, controls: [
     { key: 'lineDensity', label: 'Lines', type: 'range', min: 0.2, max: 3, step: 0.1, default: 1.2 },

@@ -2,13 +2,13 @@
 
 Plotbox is a local-first browser application for turning generated artwork, raster images and linocut vectors into machine-ready G-code. Its canonical artwork format is vector geometry measured in millimetres; the preview and G-code exporter consume that same geometry.
 
-- Local project list with A4, A3, A2 and custom paper sizes, portrait/landscape orientation and a 10 mm default safe margin
+- Local project list with A5, A4, A3, A2 and custom paper sizes, portrait/landscape orientation and a 10 mm default safe margin
 - SQLite project persistence and debounced autosave
 - Zoomable/pannable SVG preview with pen-colour and physical line-width rendering
 - Viewport zoom that scales and pans the entire sheet while keeping plot geometry unchanged
 - Editable pen, paint and linocut passes, including Z up/down, feed rates, brush width, paint-well calibration and fixed-blade direction indexing
 - Paint G-code with FluidNC XY position capture, configurable dip depth/dwell, distance-based reloading and optional variable-Z brush pressure
-- Combined or per-pass G-code with configurable origin, park position and pen-change pause
+- Combined or per-pass G-code with configurable origin, park position and pen-change pause. **Flip horizontally** and **Flip vertically** reflect the exported artwork across the centre of the sheet.
 - A built-in physical test pattern
 - Raster preprocessing: brightness, contrast, gamma, blur, threshold and inversion
 - Raster contain, cover and stretch fitting with independent scale and millimetre offsets
@@ -19,6 +19,7 @@ Plotbox is a local-first browser application for turning generated artwork, rast
 - Optional continuous-scribble under-colour passes: separates the source palette into solid, clipped colour fills for thicker pens, orders those passes before the fine scribble pass, and leaves pale paper blank when requested.
 - Paint-aware pressure scribble and scanline image modes map source tone to a calibrated brush-contact Z range.
 - Seeded flow-field, Truchet and guilloché generators
+- **Generative → Generator → Text design** plots multiline messages and headings using 25 bundled stroke typefaces. Set the capital height in millimetres, align each line and position the text block on the page. Text wraps and scales down when needed to fit the safe margins. [Font credits and licenses](apps/web/public/stroke-fonts-LICENSE.txt)
 - **Generative → Isometric 3D maze** builds connected terrace cities with stairways, optional towers and dead-end obelisks or stepped pyramids. Set 4–24 rows/columns, branching, extra connections, terrace levels and height exaggeration. A fixed seed preserves the map while adjusting rotation or viewing elevation; **Plan view** shows the complete overhead map. Zero extra connections gives a unique start-to-exit route. Optional S/E markers and a dashed solution use separate pen passes: architecture uses the first, landmarks the second, and the solution the third, falling back to available passes. Exact vector hidden-line removal is shared by preview and export; use plan view to see routes hidden behind tall buildings. All settings autosave with the project.
 - Standard TurtleToy script execution through the `turtletoy` package in a disposable worker
 - SVG import with named-group decomposition, transform flattening and editable per-layer treatments

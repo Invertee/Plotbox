@@ -1,4 +1,4 @@
-import { BLADE_ANGLE_STEPS, type GCodeSettings, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type Point } from '@plotter/core';
+import { BLADE_ANGLE_STEPS, type CanvasSettings, type GCodeSettings, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type Point } from '@plotter/core';
 import { optimisePathOrder } from '@plotter/geometry';
 
 export interface GCodeDocument { filename: string; passId?: string; content: string }
@@ -344,11 +344,26 @@ function passGCode(pass: PlotPass, pen: PenProfile, geometry: PlotGeometry, sett
   return lines;
 }
 
-export function generateGCode(projectName: string, geometry: PlotGeometry, passes: PlotPass[], pens: PenProfile[], settings: GCodeSettings, pageHeight: number, split = false, onProgress?: GCodeProgress): GCodeDocument[] {
+export function generateGCode(projectName: string, geometry: PlotGeometry, passes: PlotPass[], pens: PenProfile[], settings: GCodeSettings, page: number | Pick<CanvasSettings, 'widthMm' | 'heightMm'>, split = false, onProgress?: GCodeProgress): GCodeDocument[] {
+  const pageHeight = typeof page === 'number' ? page : page.heightMm;
+  const pageWidth = typeof page === 'number' ? undefined : page.widthMm;
+  if (settings.flipHorizontal && !Number.isFinite(pageWidth)) throw new Error('Horizontal flipping requires the page width.');
   // Saved geometry may contain null coordinates because JSON serialises NaN
   // and Infinity as null. Split at those points instead of joining across an
   // invalid span or failing the entire export in number formatting.
-  const safeGeometry = { ...geometry, paths: geometry.paths.flatMap(finitePathSegments) };
+  const paths = geometry.paths.flatMap(finitePathSegments);
+  // Reflect in paper coordinates before changing origin or calculating blade angles.
+  const safeGeometry = {
+    ...geometry,
+    paths: settings.flipHorizontal || settings.flipVertical ? paths.map((path) => ({
+      ...path,
+      points: path.points.map((point) => ({
+        ...point,
+        x: settings.flipHorizontal ? pageWidth! - point.x : point.x,
+        y: settings.flipVertical ? pageHeight - point.y : point.y,
+      })),
+    })) : paths,
+  };
   const active = passes.filter((pass) => pass.enabled && safeGeometry.paths.some((path) => path.passId === pass.id));
   const pathCounts = active.map((pass) => safeGeometry.paths.filter((path) => path.passId === pass.id).length);
   const totalPaths = pathCounts.reduce((total, count) => total + count, 0);

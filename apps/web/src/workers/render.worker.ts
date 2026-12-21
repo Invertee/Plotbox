@@ -4,6 +4,7 @@ import { calculateImagePlacement, drawableBounds, type Bounds } from '@plotter/g
 import { generateRelief, generateIsometric, addPaintPressure, generateSpiroglyph, generateSpiralBlocks, generateScanlines, generateColourSeparation, generateColourTonalAreaFill, generateScribbleColourUnderlay, generateTonalAreaFill, traceRasterContours, generateContinuousScribble, generateStraightLinePortrait } from '@plotter/algorithms';
 import { turtleDraw } from 'turtletoy';
 import { generateIsometricMaze } from '@plotter/algorithms';
+import { TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
 
 type Job = {
   terrain?: TerrainData;
@@ -486,10 +487,15 @@ function turtleGeometry(job: Job): PlotGeometry {
   return { generator: job.algorithmId, paths, generatedAt: new Date().toISOString() };
 }
 
-scope.onmessage = (event: MessageEvent<Job>) => {
+scope.onmessage = async (event: MessageEvent<Job>) => {
   const job = event.data;
   try {
     progress(job.jobId, 0.01, 'Starting render');
+    if (job.algorithmId === TEXT_DESIGN.id) {
+      const result = await generateTextDesign(job.canvas, job.settings, job.passIds);
+      scope.postMessage({ type: 'complete', jobId: job.jobId, result });
+      return;
+    }
     const result = job.algorithmId === 'generative.isometric-maze' ? generateIsometricMaze(job.canvas, job.settings, job.passIds) : job.algorithmId === 'topography.relief' ? generateRelief(job.canvas, job.terrain!, job.relief ?? {}, job.layers) : job.algorithmId.startsWith('isometric.') ? generateIsometric(job.canvas, job.isometric ?? {}, job.isometricGlyphs ?? [], job.passIds) : job.algorithmId === 'generative.turtle' ? turtleGeometry(job) : rasterGeometry(job);
     scope.postMessage({ type: 'complete', jobId: job.jobId, result });
   } catch (error) {

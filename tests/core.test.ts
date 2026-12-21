@@ -3,6 +3,8 @@ import { createDefaultState, PAPER_COLOURS, paperDimensions } from '@plotter/cor
 
 describe('paper configuration', () => {
   it('orients standard paper sizes in millimetres', () => {
+    expect(paperDimensions('A5', 'portrait')).toEqual([148, 210]);
+    expect(paperDimensions('A5', 'landscape')).toEqual([210, 148]);
     expect(paperDimensions('A4', 'portrait')).toEqual([210, 297]);
     expect(paperDimensions('A3', 'landscape')).toEqual([420, 297]);
     expect(paperDimensions('A2', 'portrait')).toEqual([420, 594]);
