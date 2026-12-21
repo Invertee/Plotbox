@@ -518,16 +518,14 @@ async function render(job: Job): Promise<PlotGeometry> {
     if (mode === 'map' || mode === 'drawland') {
       progress(jobId, 0, 'Applying map labels and masks');
       const annotations = job.annotations ?? [];
-      const masked = maskPathsBehindMapTitle(maskPathsBehindMapAnnotations(result.paths, annotations, canvas), job.mapTitle, job.bounds, canvas);
-      result.paths = [...masked, ...generateMapAnnotations(annotations, canvas).paths, ...generateMapTitle(job.mapTitle, job.bounds, canvas).paths];
+      const masked = maskPathsBehindMapAnnotations(result.paths, annotations, canvas);
+      result.paths = [...masked, ...generateMapAnnotations(annotations, canvas).paths];
     }
     return result;
   }
   if (mode === 'topography') {
     progress(jobId, 0, 'Building terrain relief');
-    const result = generateRelief(canvas, job.terrain!, job.relief ?? {}, job.layers);
-    result.paths = [...maskPathsBehindMapTitle(result.paths, job.mapTitle, job.bounds, canvas), ...generateMapTitle(job.mapTitle, job.bounds, canvas).paths];
-    return result;
+    return generateRelief(canvas, job.terrain!, job.relief ?? {}, job.layers);
   }
   if (mode === 'isometric') {
     progress(jobId, 0, 'Projecting isometric geometry');
@@ -547,6 +545,10 @@ scope.onmessage = async (event: MessageEvent<Job>) => {
   const job = event.data;
   try {
     const result = await render(job);
+    if (job.mapTitle?.enabled) {
+      const title = await generateMapTitle(job.mapTitle, job.bounds, job.canvas);
+      result.paths = [...maskPathsBehindMapTitle(result.paths, title.paths, job.mapTitle), ...title.paths];
+    }
     progress(job.jobId, 0, 'Preparing preview · ' + result.paths.length.toLocaleString() + ' paths');
     scope.postMessage({ type: 'complete', jobId: job.jobId, result });
   } catch (error) {

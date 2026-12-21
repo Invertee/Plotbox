@@ -29,7 +29,7 @@ export function mosaicGeometryKey(state: ProjectState): string {
     const { passId, ...shape } = override;
     return [id, Object.fromEntries(Object.entries(shape).sort(([a], [b]) => a.localeCompare(b)))] as const;
   }).filter(([, shape]) => Object.keys(shape).length).sort(([a], [b]) => a.localeCompare(b));
-  return JSON.stringify([state.sourceImage, state.canvas.widthMm, state.canvas.heightMm, state.canvas.marginMm, state.preprocess, state.rasterPlacement, layout, overrides]);
+  return JSON.stringify([state.mapTitle, state.sourceImage, state.canvas.widthMm, state.canvas.heightMm, state.canvas.marginMm, state.preprocess, state.rasterPlacement, layout, overrides]);
 }
 
 export function reassignMosaicPasses(state: ProjectState): ProjectState['geometry'] {

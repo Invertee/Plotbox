@@ -2,7 +2,7 @@ import type { CanvasSettings, PlotGeometry, Point } from '@plotter/core';
 import { drawableBounds } from '@plotter/geometry';
 import type { AlgorithmDefinition } from './index';
 
-const FONT_GROUPS = [
+export const FONT_GROUPS = [
   { label: 'Card messages', options: [
     { value: 'EMSReadability', label: 'EMS Readability' },
     { value: 'EMSReadabilityItalic', label: 'EMS Readability Italic' },
@@ -163,7 +163,7 @@ export async function generateTextDesign(canvas: CanvasSettings, settings: Recor
     return glyph;
   };
 
-  const lines = layoutLines(text, getGlyph, font.glyphs[' ']!.advance, width / requestedScale);
+  const lines = layoutLines(text, getGlyph, font.glyphs[' ']!.advance, settings.singleLine ? Infinity : width / requestedScale);
   let widestLine = 0, top = Infinity, bottom = -Infinity;
   for (const [index, line] of lines.entries()) {
     widestLine = Math.max(widestLine, line.maxX - line.minX);

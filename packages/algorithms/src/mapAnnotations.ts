@@ -1,3 +1,5 @@
+import { BITMAP_FONT } from '@plotter/geometry';
+import { generateTextDesign } from './textDesign';
 import type { CanvasSettings, MapAnnotation, MapTitleSettings, PlotGeometry, PlotPath, Point } from '@plotter/core';
 import { clipPathBehindPolygon } from './isometric';
 
@@ -10,27 +12,6 @@ export const MAP_ANNOTATION_FONT_OPTIONS = [
   { id: 'block', label: 'Block' },
   { id: 'dot-matrix', label: 'Dot matrix' },
 ] as const;
-
-// Compact 5 × 7 plotter alphabet. Each row is encoded as a five-bit mask.
-const FONT: Record<string, number[]> = {
-  ' ': [0, 0, 0, 0, 0, 0, 0],
-  A: [14, 17, 17, 31, 17, 17, 17], B: [30, 17, 17, 30, 17, 17, 30], C: [14, 17, 16, 16, 16, 17, 14],
-  D: [30, 17, 17, 17, 17, 17, 30], E: [31, 16, 16, 30, 16, 16, 31], F: [31, 16, 16, 30, 16, 16, 16],
-  G: [14, 17, 16, 23, 17, 17, 14], H: [17, 17, 17, 31, 17, 17, 17], I: [31, 4, 4, 4, 4, 4, 31],
-  J: [7, 2, 2, 2, 18, 18, 12], K: [17, 18, 20, 24, 20, 18, 17], L: [16, 16, 16, 16, 16, 16, 31],
-  M: [17, 27, 21, 21, 17, 17, 17], N: [17, 25, 21, 19, 17, 17, 17], O: [14, 17, 17, 17, 17, 17, 14],
-  P: [30, 17, 17, 30, 16, 16, 16], Q: [14, 17, 17, 17, 21, 18, 13], R: [30, 17, 17, 30, 20, 18, 17],
-  S: [15, 16, 16, 14, 1, 1, 30], T: [31, 4, 4, 4, 4, 4, 4], U: [17, 17, 17, 17, 17, 17, 14],
-  V: [17, 17, 17, 17, 17, 10, 4], W: [17, 17, 17, 21, 21, 21, 10], X: [17, 17, 10, 4, 10, 17, 17],
-  Y: [17, 17, 10, 4, 4, 4, 4], Z: [31, 1, 2, 4, 8, 16, 31],
-  '0': [14, 17, 19, 21, 25, 17, 14], '1': [4, 12, 4, 4, 4, 4, 14], '2': [14, 17, 1, 2, 4, 8, 31],
-  '3': [30, 1, 1, 14, 1, 1, 30], '4': [2, 6, 10, 18, 31, 2, 2], '5': [31, 16, 16, 30, 1, 1, 30],
-  '6': [14, 16, 16, 30, 17, 17, 14], '7': [31, 1, 2, 4, 8, 8, 8], '8': [14, 17, 17, 14, 17, 17, 14],
-  '9': [14, 17, 17, 15, 1, 1, 14], '.': [0, 0, 0, 0, 0, 12, 12], ',': [0, 0, 0, 0, 4, 4, 8],
-  '-': [0, 0, 0, 31, 0, 0, 0], '_': [0, 0, 0, 0, 0, 0, 31], '/': [1, 2, 2, 4, 8, 8, 16],
-  '&': [12, 18, 20, 8, 21, 18, 13], "'": [4, 4, 8, 0, 0, 0, 0], ':': [0, 12, 12, 0, 12, 12, 0],
-  '?': [14, 17, 1, 2, 4, 0, 4], '!': [4, 4, 4, 4, 4, 0, 4], '(': [2, 4, 8, 8, 8, 4, 2], ')': [8, 4, 2, 2, 2, 4, 8],
-};
 
 type PathShape = { points: Point[]; closed?: boolean; channel: string };
 type MarkerRenderer = (anchor: Point, size: number) => PathShape[];
@@ -72,7 +53,7 @@ function glyphMarkerPaths(annotation: MapAnnotation, anchor: Point, size: number
 }
 
 function glyphPaths(character: string, origin: Point, height: number, font: string): PathShape[] {
-  const rows = FONT[character.toUpperCase()] ?? FONT['?']!;
+  const rows = BITMAP_FONT[character.toUpperCase()] ?? BITMAP_FONT['?']!;
   const cell = height / 7;
   const paths: PathShape[] = [];
   for (let row = 0; row < 7; row += 1) {
@@ -108,16 +89,6 @@ function labelPaths(label: string, origin: Point, height: number, font: string):
   const cell = height / 7;
   const advance = cell * 6;
   return [...label].flatMap((character, index) => glyphPaths(character, { x: origin.x + index * advance, y: origin.y }, height, font));
-}
-
-function centredLabelPaths(label: string, centreX: number, top: number, height: number, font: string, channel: string): PathShape[] {
-  const shapes = labelPaths(label, { x: 0, y: top }, height, font);
-  const points = shapes.flatMap((shape) => shape.points);
-  if (!points.length) return [];
-  const left = Math.min(...points.map((point) => point.x));
-  const right = Math.max(...points.map((point) => point.x));
-  const offsetX = centreX - (left + right) / 2;
-  return shapes.map((shape) => ({ ...shape, channel, points: shape.points.map((point) => ({ x: point.x + offsetX, y: point.y })) }));
 }
 
 function appendLabelPaths(shapes: PathShape[], annotation: MapAnnotation, anchor: Point, markerSize: number): void {
@@ -219,53 +190,93 @@ export function formatMapCoordinates(bounds?: MapCoordinateBounds): string {
   return `${Math.abs(latitude).toFixed(4)} ${latitude < 0 ? 'S' : 'N'} / ${Math.abs(longitude).toFixed(4)} ${longitude < 0 ? 'W' : 'E'}`;
 }
 
-function mapTitleShapes(settings: MapTitleSettings, bounds: MapCoordinateBounds | undefined, canvas: CanvasSettings): PathShape[] {
-  if (!settings.enabled) return [];
-  const title = settings.text.trim();
-  const coordinates = settings.showCoordinates ? formatMapCoordinates(bounds) : '';
-  if (!title && !coordinates) return [];
-  const titleHeight = title ? Math.max(1, settings.titleSizeMm) : 0;
-  const subtitleHeight = coordinates ? Math.max(1, settings.subtitleSizeMm) : 0;
-  const gap = title && coordinates ? Math.max(1, subtitleHeight * 0.45) : 0;
-  const blockHeight = titleHeight + gap + subtitleHeight;
-  const edgePadding = Math.max(2, titleHeight * 0.35);
-  const drawableTop = canvas.marginMm;
-  const drawableBottom = canvas.heightMm - canvas.marginMm;
-  const top = settings.position === 'bottom' ? drawableBottom - edgePadding - blockHeight : drawableTop + edgePadding;
-  const centreX = canvas.widthMm / 2;
-  const shapes: PathShape[] = [];
-  if (title) shapes.push(...centredLabelPaths(title, centreX, top, titleHeight, settings.font, 'map-title'));
-  if (coordinates) shapes.push(...centredLabelPaths(coordinates, centreX, top + titleHeight + gap, subtitleHeight, settings.font, 'map-title-coordinates'));
-  return shapes;
+function extent(shapes: { points: Point[] }[]) {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const shape of shapes) for (const { x, y } of shape.points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+  }
+  return { left, right, top, bottom, width: right - left, height: bottom - top };
 }
 
-/** Paper-space area cleared beneath the map title and optional coordinates. */
-export function mapTitleBackground(settings: MapTitleSettings | undefined, bounds: MapCoordinateBounds | undefined, canvas: CanvasSettings): Point[] | undefined {
-  if (!settings) return undefined;
-  const points = mapTitleShapes(settings, bounds, canvas).flatMap((shape) => shape.points);
-  if (!points.length) return undefined;
-  const padding = Math.max(1, settings.titleSizeMm * 0.2);
-  const left = Math.max(canvas.marginMm, Math.min(...points.map((point) => point.x)) - padding);
-  const top = Math.max(canvas.marginMm, Math.min(...points.map((point) => point.y)) - padding);
-  const right = Math.min(canvas.widthMm - canvas.marginMm, Math.max(...points.map((point) => point.x)) + padding);
-  const bottom = Math.min(canvas.heightMm - canvas.marginMm, Math.max(...points.map((point) => point.y)) + padding);
-  return [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }];
+export function mapTitleBackground(paths: PlotPath[], settings?: MapTitleSettings): Point[] | undefined {
+  if (!settings || !paths.length) return undefined;
+  const { left, right, top, bottom } = extent(paths.filter(path => path.channel !== 'title-frame'));
+  const pad = Math.max(1, settings.titleSizeMm * 0.2);
+  return roundedRectangle(left - pad, top - pad, right + pad, bottom + pad, 0);
 }
 
-export function maskPathsBehindMapTitle(paths: PlotPath[], settings: MapTitleSettings | undefined, bounds: MapCoordinateBounds | undefined, canvas: CanvasSettings): PlotPath[] {
-  const background = mapTitleBackground(settings, bounds, canvas);
-  return background ? paths.flatMap((path) => clipPathBehindPolygon(path, background)) : paths;
+export function maskPathsBehindMapTitle(paths: PlotPath[], titlePaths: PlotPath[], settings?: MapTitleSettings): PlotPath[] {
+  const background = mapTitleBackground(titlePaths, settings);
+  return background ? paths.flatMap(path => path.layerId.startsWith('annotation:') ? [path] : clipPathBehindPolygon(path, background)) : paths;
 }
 
-export function generateMapTitle(settings: MapTitleSettings | undefined, bounds: MapCoordinateBounds | undefined, canvas: CanvasSettings): PlotGeometry {
-  const shapes = settings ? mapTitleShapes(settings, bounds, canvas) : [];
-  const paths = shapes.map((shape, index): PlotPath => ({
-    id: `map-title-${index}`,
-    points: shape.points,
-    closed: shape.closed,
-    passId: settings!.passId,
-    layerId: 'map-title',
-    channel: shape.channel,
-  }));
-  return { paths, generatedAt: new Date().toISOString(), generator: 'map.title' };
+export async function generateMapTitle(settings: MapTitleSettings | undefined, bounds: MapCoordinateBounds | undefined, canvas: CanvasSettings): Promise<PlotGeometry> {
+  const result: PlotGeometry = { paths: [], generatedAt: new Date().toISOString(), generator: 'map.title' };
+  if (!settings?.enabled) return result;
+  const pad = Math.max(1, settings.titleSizeMm * 0.2);
+  const inset = canvas.marginMm + pad;
+  const width = canvas.widthMm - inset * 2, height = canvas.heightMm - inset * 2;
+  if (width <= 0 || height <= 0) return result;
+  const gap = Math.max(1, settings.subtitleSizeMm * 0.45);
+  let blockHeight = 0, blockWidth = 0;
+  for (const [text, sizeMm, channel] of [
+    [settings.text.trim(), settings.titleSizeMm, 'map-title'],
+    [settings.showCoordinates ? formatMapCoordinates(bounds) : '', settings.subtitleSizeMm, 'map-title-coordinates'],
+  ] as const) {
+    if (!text) continue;
+    const shapes = MAP_ANNOTATION_FONT_OPTIONS.some(option => option.id === settings.font)
+      ? labelPaths(text, { x: 0, y: 0 }, sizeMm, settings.font)
+      : (await generateTextDesign({ ...canvas, marginMm: inset }, {
+          text, sizeMm, typeface: settings.font, singleLine: true,
+        }, [settings.passId])).paths;
+    if (!shapes.length) continue;
+    const box = extent(shapes);
+    if (result.paths.length) blockHeight += gap;
+    for (const shape of shapes) {
+      result.paths.push({
+        id: `map-title-${result.paths.length}`, layerId: 'map-title', passId: settings.passId,
+        channel, closed: shape.closed, preserveGaps: true,
+        points: shape.points.map(p => ({ x: p.x - box.left - box.width / 2, y: p.y - box.top + blockHeight })),
+      });
+    }
+    blockHeight += box.height;
+    blockWidth = Math.max(blockWidth, box.width);
+  }
+  if (!result.paths.length) return result;
+  const scale = Math.min(1, width / blockWidth, height / blockHeight);
+  const travelX = (width - blockWidth * scale) / 2;
+  const travelY = height - blockHeight * scale;
+  const edge = Math.max(2, settings.titleSizeMm * 0.35) - pad;
+  const anchorY = settings.position === 'bottom' ? travelY - edge : edge;
+  const x = canvas.widthMm / 2 + Math.max(-travelX, Math.min(travelX, settings.offsetXMm ?? 0));
+  const y = inset + Math.max(0, Math.min(travelY, anchorY + (settings.offsetYMm ?? 0)));
+  for (const path of result.paths) for (const point of path.points) {
+    point.x = x + scale * point.x;
+    point.y = y + scale * point.y;
+  }
+
+  const frame = settings.frame;
+  if (!frame || frame === 'none') return result;
+  const { left, top, right, bottom } = extent(result.paths);
+  const d = pad * 0.8;
+  const add = (points: Point[], closed = false) => result.paths.push({
+    id: `map-title-${result.paths.length}`, layerId: 'map-title', passId: settings.passId,
+    channel: 'title-frame', points, closed, preserveGaps: true,
+  });
+  if (frame === 'underline') {
+    add([{ x: left - d, y: bottom + d }, { x: right + d, y: bottom + d }]);
+  } else if (frame === 'corners') {
+    const arm = Math.min(3 * d, (right - left + 2 * d) / 3, (bottom - top + 2 * d) / 3);
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const cx = sx < 0 ? left - d : right + d, cy = sy < 0 ? top - d : bottom + d;
+      add([{ x: cx - sx * arm, y: cy }, { x: cx, y: cy }, { x: cx, y: cy - sy * arm }]);
+    }
+  } else {
+    add(roundedRectangle(left - d, top - d, right + d, bottom + d, frame === 'rounded' ? d * 2 : 0), true);
+    if (frame === 'double') add(roundedRectangle(left - d / 2, top - d / 2, right + d / 2, bottom + d / 2, 0), true);
+  }
+  return result;
 }

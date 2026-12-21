@@ -21,6 +21,20 @@ describe('plot borders', () => {
     expect(result.paths.every(path => path.preserveGaps)).toBe(true);
   });
 
+  it('draws repeatable, in-bounds decorative borders with distinct strokes', () => {
+    const patterns = ['double', 'scale', 'sketch', 'loops', 'signature', 'braid', 'text'] as const;
+    for (const pattern of patterns) {
+      const settings = { ...DEFAULT_BORDER, enabled: true, pattern, passId: 'p', insetMm: 0 };
+      const { paths } = applyPlotBorder({ ...geometry, paths: [] }, canvas, settings);
+      expect(paths.length).toBeGreaterThan(1);
+      expect(paths.every(path => path.passId === 'p' && path.preserveGaps)).toBe(true);
+      expect(paths.every(path => path.points.every(p => p.x >= 0 && p.x <= 100 && p.y >= 0 && p.y <= 80))).toBe(true);
+      expect(paths).toEqual(applyPlotBorder({ ...geometry, paths: [] }, canvas, settings).paths);
+      if (pattern === 'double') expect(paths).toHaveLength(2);
+      if (pattern === 'text') expect(paths).not.toEqual(applyPlotBorder({ ...geometry, paths: [] }, canvas, { ...settings, text: 'HELLO' }).paths);
+    }
+  });
+
   it('creates selectable plotted patterns on the requested pass', () => {
     const waves = applyPlotBorder({ ...geometry, paths: [] }, canvas, { ...DEFAULT_BORDER, enabled: true, pattern: 'waves', passId: 'pass-2' });
     expect(waves.paths).toHaveLength(1);

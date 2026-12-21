@@ -1,7 +1,7 @@
 import { NumberInput } from './NumberInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, FileCode2, MapPin, Plus, Search, Trash2 } from 'lucide-react';
-import { MAP_ANNOTATION_FONT_OPTIONS, VECTOR_ALGORITHMS, algorithmDefaults } from '@plotter/algorithms';
+import { FONT_GROUPS, MAP_ANNOTATION_FONT_OPTIONS, VECTOR_ALGORITHMS, algorithmDefaults } from '@plotter/algorithms';
 import { DrawlandScript, starterScript } from './DrawlandScript';
 import { RenderProgress } from './RenderProgress';
 import { DrawlandProgress } from './DrawlandProgress';
@@ -184,19 +184,36 @@ export function MapSourcePanel({ state, updateState, relief = false, drawland = 
   </div>;
 }
 
-export function MapTitlePanel({ state, updateState }: { state: ProjectState; updateState: UpdateState }) {
+export function MapTitlePanel({ state, updateState, geographic }: { geographic: boolean; state: ProjectState; updateState: UpdateState }) {
   const title = state.mapTitle ?? { enabled: false, text: '', position: 'top' as const, font: MAP_ANNOTATION_FONT_OPTIONS[0].id, titleSizeMm: 8, showCoordinates: false, subtitleSizeMm: 3, passId: state.passes[0]?.id ?? '' };
   const updateTitle = (update: Partial<typeof title>) => updateState({ mapTitle: { ...title, ...update } });
   return <div className="stack">
-    <label className="check-field"><input type="checkbox" checked={title.enabled} onChange={(event) => updateTitle({ enabled: event.target.checked })} /> Show map title</label>
+    <label className="check-field"><input type="checkbox" checked={title.enabled} onChange={(event) => updateTitle({ enabled: event.target.checked })} /> Show title</label>
     {title.enabled && <>
       <label>Title<input value={title.text} placeholder="e.g. Chamonix" onChange={(event) => updateTitle({ text: event.target.value })} /></label>
-      <div className="field-row compact"><label>Position<select value={title.position} onChange={(event) => updateTitle({ position: event.target.value as 'top' | 'bottom' })}><option value="top">Top</option><option value="bottom">Bottom</option></select></label><label>Font<select value={title.font} onChange={(event) => updateTitle({ font: event.target.value })}>{MAP_ANNOTATION_FONT_OPTIONS.map((option) => <option value={option.id} key={option.id}>{option.label}</option>)}</select></label></div>
+      <label>Font<select value={title.font} onChange={event => updateTitle({ font: event.target.value })}>
+        {MAP_ANNOTATION_FONT_OPTIONS.map(option => <option value={option.id} key={option.id}>{option.label}</option>)}
+        {FONT_GROUPS.map(group => <optgroup key={group.label} label={group.label}>
+          {group.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </optgroup>)}
+      </select></label>
+      <div className="field-row compact">
+        <label>Position<select value={title.position} onChange={event => updateTitle({ position: event.target.value as 'top' | 'bottom' })}>
+          <option value="top">Top</option><option value="bottom">Bottom</option>
+        </select></label>
+        <label>Title border<select value={title.frame ?? 'none'} onChange={event => updateTitle({ frame: event.target.value as typeof title.frame })}>
+          <option value="none">None</option><option value="rectangle">Rectangle</option>
+          <option value="rounded">Rounded</option><option value="double">Double</option>
+          <option value="corners">Corners</option><option value="underline">Underline</option>
+        </select></label>
+      </div>
       <LayerRange label="Title size" value={title.titleSizeMm} min={3} max={20} step={0.5} unit="mm" onChange={(value) => updateTitle({ titleSizeMm: value })} />
-      <label className="check-field"><input type="checkbox" checked={title.showCoordinates} onChange={(event) => updateTitle({ showCoordinates: event.target.checked })} /> Add map coordinates</label>
-      {title.showCoordinates && <><LayerRange label="Coordinate size" value={title.subtitleSizeMm} min={1.5} max={10} step={0.5} unit="mm" onChange={(value) => updateTitle({ subtitleSizeMm: value })} />{!state.mapSettings.bounds && <small>Coordinates will appear after a map region is downloaded.</small>}</>}
+      <LayerRange label="X offset" value={title.offsetXMm ?? 0} min={-state.canvas.widthMm / 2} max={state.canvas.widthMm / 2} step={0.5} unit="mm" onChange={offsetXMm => updateTitle({ offsetXMm })} />
+      <LayerRange label="Y offset" value={title.offsetYMm ?? 0} min={-state.canvas.heightMm} max={state.canvas.heightMm} step={0.5} unit="mm" onChange={offsetYMm => updateTitle({ offsetYMm })} />
+      {geographic && <label className="check-field"><input type="checkbox" checked={title.showCoordinates} onChange={(event) => updateTitle({ showCoordinates: event.target.checked })} /> Add map coordinates</label>}
+      {geographic && title.showCoordinates && <><LayerRange label="Coordinate size" value={title.subtitleSizeMm} min={1.5} max={10} step={0.5} unit="mm" onChange={(value) => updateTitle({ subtitleSizeMm: value })} />{!state.mapSettings.bounds && <small>Coordinates will appear after a map region is downloaded.</small>}</>}
       <label>Pen pass<select value={title.passId} onChange={(event) => updateTitle({ passId: event.target.value })}>{state.passes.map((pass) => <option value={pass.id} key={pass.id}>{pass.name} · {state.pens.find((pen) => pen.id === pass.penId)?.name}</option>)}</select></label>
-      <small>Map detail is cleared behind the title block so the plotted text remains legible.</small>
+      <small>Artwork is cleared behind the title block so the plotted text remains legible.</small>
     </>}
   </div>;
 }

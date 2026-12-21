@@ -2,7 +2,7 @@ import { NumberInput } from './NumberInput';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Cable, ChevronDown, ChevronUp, Download, FileImage, ImageDown, LocateFixed, Maximize2, Play, Plus, RefreshCw, Save, Terminal, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { BLADE_ANGLE_STEPS, isometricLayers, DEFAULT_BORDER, DEFAULT_PREPROCESS, DEFAULT_RASTER_PLACEMENT, DEFAULT_TURTLE_PLACEMENT, PAPER_COLOURS, type BorderPattern, type PaperColour, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
-import { ALGORITHMS, algorithmDefaults, generateMapAnnotations, generateMapTitle, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
+import { ALGORITHMS, algorithmDefaults, generateMapAnnotations, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
 import type { GCodeDocument } from '@plotter/gcode';
 import { applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
 import { RenderProgress } from './RenderProgress';
@@ -382,7 +382,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {(isMap || project.mode === 'topography') && <MapSourcePanel drawland={project.mode === 'drawland'} state={state} updateState={updateState} relief={project.mode === 'topography'} />}
       </Panel>
       {project.mode === 'topography' && <Panel title="Terrain & colour passes" open><ReliefPanel state={state} updateState={updateState} /></Panel>}
-      {(isMap || project.mode === 'topography') && <Panel title="Map title"><MapTitlePanel state={state} updateState={updateState} /></Panel>}
+      {(isMap || project.mode === 'topography' || project.mode === 'generative' || project.mode === 'raster') && <Panel title="Titles"><MapTitlePanel geographic={isMap || project.mode === 'topography'} state={state} updateState={updateState} /></Panel>}
       {isMap && <Panel title="Annotations" open><MapAnnotationPanel state={state} updateState={updateState} /></Panel>}
       {(project.mode === 'raster' || project.mode === 'engraving') && state.algorithmId !== 'raster.colour-separation' && <Panel title="Image preprocessing">
         <RangeField label="Brightness" value={state.preprocess.brightness} min={-100} max={100} onChange={(value) => updateState({ preprocess: { ...state.preprocess, brightness: value } })} />
@@ -464,14 +464,23 @@ function BorderPanel({ state, updateState }: { state: ProjectState; updateState:
     <label className="check-field"><input type="checkbox" checked={border.whitespace} onChange={(event) => change({ whitespace: event.target.checked })} /> Leave a whitespace frame</label>
     <label>Border pattern<select value={border.pattern} onChange={(event) => change({ pattern: event.target.value as BorderPattern })} disabled={!border.enabled}>
       <option value="straight">Straight line</option>
+      <option value="double">Double line</option>
+      <option value="scale">Map scale</option>
+      <option value="sketch">Freehand sketch</option>
+      <option value="loops">Cursive loops</option>
+      <option value="signature">Signature flourish</option>
+      <option value="braid">Woven braid</option>
+      <option value="text">Wrapped text</option>
       <option value="waves">Waves</option>
       <option value="dotted">Dotted</option>
       <option value="scallops">Curved scallops</option>
     </select></label>
+    {border.enabled && border.pattern === 'text' && <label>Repeating text<input value={border.text ?? ''} onChange={event => change({ text: event.target.value })} /></label>}
     <RangeField label="Inset from paper edge" unit=" mm" value={border.insetMm} min={0} max={maximumInset} step={1} onChange={(value) => change({ insetMm: value })} />
     {border.whitespace && <RangeField label="Whitespace width" unit=" mm" value={border.whitespaceWidthMm} min={1} max={Math.max(1, Math.min(40, maximumInset))} step={1} onChange={(value) => change({ whitespaceWidthMm: value })} />}
-    {border.enabled && border.pattern !== 'straight' && <RangeField label={border.pattern === 'dotted' ? 'Dot diameter' : 'Curve depth'} unit=" mm" value={border.amplitudeMm} min={0.5} max={10} step={0.5} onChange={(value) => change({ amplitudeMm: value })} />}
-    {border.enabled && border.pattern !== 'straight' && <RangeField label={border.pattern === 'dotted' ? 'Dot spacing' : 'Pattern spacing'} unit=" mm" value={border.spacingMm} min={2} max={30} step={1} onChange={(value) => change({ spacingMm: value })} />}
+    {border.enabled && border.pattern !== 'straight' && <RangeField label={border.pattern === 'dotted' ? 'Dot diameter' : border.pattern === 'text' ? 'Letter height' : border.pattern === 'double' ? 'Line gap' : border.pattern === 'scale' ? 'Band width' : 'Curve depth'} unit=" mm" value={border.amplitudeMm} min={0.5} max={10} step={0.5} onChange={(value) => change({ amplitudeMm: value })} />}
+    {border.enabled && border.pattern !== 'straight' && border.pattern !== 'double' && border.pattern !== 'text' && <RangeField label={border.pattern === 'dotted' ? 'Dot spacing' : 'Pattern spacing'} unit=" mm" value={border.spacingMm} min={2} max={30} step={1} onChange={(value) => change({ spacingMm: value })} />}
+    {border.enabled && border.pattern === 'text' && <RangeField label="Letter spacing" unit=" mm" value={border.letterSpacingMm ?? 0.8} min={0} max={5} step={0.1} onChange={letterSpacingMm => change({ letterSpacingMm })} />}
     {border.enabled && <label>Plot with pass<select value={border.passId} onChange={(event) => change({ passId: event.target.value })}>{state.passes.map((pass) => <option key={pass.id} value={pass.id}>{pass.name}</option>)}</select></label>}
     {(border.enabled || border.whitespace) && <button className="button quiet full" onClick={() => updateState({ border: { ...DEFAULT_BORDER, passId: state.passes[0]?.id ?? DEFAULT_BORDER.passId } })}><RefreshCw size={15} /> Reset border</button>}
   </>;
@@ -719,9 +728,9 @@ function CanvasPreview({ state, geometry, updateState, selectedRegion }: { state
       const mapAnnotations = (state.mapAnnotations ?? []).map((annotation) => annotation.id === annotationDrag.current!.id ? { ...annotation, xPercent: Math.round(xPercent * 10) / 10, yPercent: Math.round(yPercent * 10) / 10 } : annotation);
       // Rebuild from the unmasked layer geometry while dragging so moving a box
       // restores roads that were hidden at its previous position.
-      const basePaths = maskPathsBehindMapTitle(maskPathsBehindMapAnnotations(unmaskedMapPaths, mapAnnotations, canvas), state.mapTitle, state.mapSettings.bounds, canvas);
+      const titlePaths = state.geometry.paths.filter(path => path.layerId === 'map-title');
+      const basePaths = maskPathsBehindMapTitle(maskPathsBehindMapAnnotations(unmaskedMapPaths, mapAnnotations, canvas), titlePaths, state.mapTitle);
       const annotationPaths = generateMapAnnotations(mapAnnotations, canvas).paths;
-      const titlePaths = generateMapTitle(state.mapTitle, state.mapSettings.bounds, canvas).paths;
       updateState({ mapAnnotations, geometry: { ...state.geometry, paths: [...basePaths, ...annotationPaths, ...titlePaths] } });
       return;
     }

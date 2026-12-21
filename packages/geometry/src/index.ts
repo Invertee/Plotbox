@@ -1,5 +1,6 @@
 import type { PlotGeometry, PlotPath, Point, RasterPlacementSettings } from '@plotter/core';
 
+export { BITMAP_FONT } from './bitmapFont';
 export { applyPlotBorder, BORDER_LAYER_ID } from './borders';
 
 export interface Bounds { minX: number; minY: number; maxX: number; maxY: number }

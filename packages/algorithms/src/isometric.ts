@@ -87,7 +87,11 @@ function clipPath(path: PlotPath, left: number, top: number, right: number, bott
 
 type Occluder = { polygon: Point[]; left: number; top: number; right: number; bottom: number };
 const cross = (a: Point, b: Point, c: Point) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-const pointAt = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+function pointAt(a: Point, b: Point, t: number): Point {
+  const p: Point = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+  if (a.pressure !== undefined || b.pressure !== undefined) p.pressure = (a.pressure ?? 0) + ((b.pressure ?? 0) - (a.pressure ?? 0)) * t;
+  return p;
+}
 
 function convexHull(source: Point[]): Point[] {
   const points = [...new Map(source.map(p => [`${p.x.toFixed(8)},${p.y.toFixed(8)}`, p])).values()].sort((a, b) => a.x - b.x || a.y - b.y);
@@ -149,8 +153,14 @@ function glyphMasks(paths: SourcePath[]): Occluder[] {
  * The returned gaps become real pen lifts rather than paper-coloured paint. */
 function clipPathBehindMask(path: PlotPath, mask: Occluder): PlotPath[] {
   if (path.points.length < 2) return [path];
-  const pathLeft = Math.min(...path.points.map(p => p.x)), pathRight = Math.max(...path.points.map(p => p.x));
-  const pathTop = Math.min(...path.points.map(p => p.y)), pathBottom = Math.max(...path.points.map(p => p.y));
+  // Continuous raster strokes can exceed the engine's argument limit for Math.min(...points).
+  let pathLeft = Infinity, pathRight = -Infinity, pathTop = Infinity, pathBottom = -Infinity;
+  for (const { x, y } of path.points) {
+    pathLeft = Math.min(pathLeft, x);
+    pathRight = Math.max(pathRight, x);
+    pathTop = Math.min(pathTop, y);
+    pathBottom = Math.max(pathBottom, y);
+  }
   if (pathRight < mask.left || pathLeft > mask.right || pathBottom < mask.top || pathTop > mask.bottom) return [path];
   const source = path.closed ? [...path.points, path.points[0]!] : path.points;
   const pieces: PlotPath[] = [];

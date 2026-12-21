@@ -3,7 +3,7 @@ import { INSECT, generateInsect } from './insects';
 export { INSECT, generateInsect } from './insects';
 export { PALETTES as insectPalettes, newSpecimenName } from './vendor/insectdraw.js';
 import { TEXT_DESIGN } from './textDesign';
-export { TEXT_DESIGN, generateTextDesign } from './textDesign';
+export { FONT_GROUPS, TEXT_DESIGN, generateTextDesign } from './textDesign';
 import { ISOMETRIC_MAZE, generateIsometricMaze } from './isometricMaze';
 import { LINEAR_BLOCKS } from './linearBlocks';
 export { LINEAR_BLOCKS, generateLinearBlocks, linearBlockSections } from './linearBlocks';

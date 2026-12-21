@@ -2,7 +2,7 @@ export type ProjectMode = 'generative' | 'raster' | 'svg' | 'map' | 'drawland' |
 export type Orientation = 'portrait' | 'landscape';
 export type PaperPreset = 'A5' | 'A4' | 'A3' | 'A2' | 'custom';
 export type PaperColour = 'white' | 'black' | 'grey' | 'blue' | 'navy';
-export type BorderPattern = 'straight' | 'waves' | 'dotted' | 'scallops';
+export type BorderPattern = 'straight' | 'waves' | 'dotted' | 'scallops' | 'double' | 'scale' | 'sketch' | 'loops' | 'signature' | 'text' | 'braid';
 
 export const BLADE_ANGLE_STEPS = [5, 10, 15, 20, 30, 45, 60, 90] as const;
 
@@ -81,6 +81,8 @@ export interface BorderSettings {
   /** Remove artwork beneath the border band, leaving the paper untouched. */
   whitespace: boolean;
   pattern: BorderPattern;
+  text?: string;
+  letterSpacingMm?: number;
   /** Distance from the paper edge to the outside of the border band. */
   insetMm: number;
   /** Width of the untouched band. */
@@ -96,6 +98,7 @@ export const DEFAULT_BORDER: BorderSettings = {
   enabled: false,
   whitespace: false,
   pattern: 'straight',
+  text: 'PLOTBOX',
   insetMm: 10,
   whitespaceWidthMm: 8,
   amplitudeMm: 2,
@@ -333,6 +336,9 @@ export interface MapTitleSettings {
   position: 'top' | 'bottom';
   font: string;
   titleSizeMm: number;
+  offsetXMm?: number;
+  offsetYMm?: number;
+  frame?: 'none' | 'rectangle' | 'rounded' | 'double' | 'corners' | 'underline';
   showCoordinates: boolean;
   subtitleSizeMm: number;
   passId: string;

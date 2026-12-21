@@ -1,3 +1,4 @@
+import { FONT_GROUPS } from '../packages/algorithms/src/textDesign';
 import { describe, expect, it } from 'vitest';
 import { formatMapCoordinates, generateMapAnnotations, generateMapTitle, mapAnnotationBackgrounds, mapTitleBackground, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, MAP_ANNOTATION_FONT_OPTIONS, MAP_MARKER_OPTIONS } from '../packages/algorithms/src/mapAnnotations';
 import type { CanvasSettings, MapAnnotation, MapTitleSettings } from '@plotter/core';
@@ -84,9 +85,9 @@ describe('map annotations', () => {
     expect(visible.every((path) => path.preserveGaps)).toBe(true);
   });
 
-  it('centres a map title and optional coordinate subtitle at either edge', () => {
-    const top = generateMapTitle(title, mapBounds, canvas);
-    const bottom = generateMapTitle({ ...title, position: 'bottom' }, mapBounds, canvas);
+  it('centres a map title and optional coordinate subtitle at either edge', async () => {
+    const top = await generateMapTitle(title, mapBounds, canvas);
+    const bottom = await generateMapTitle({ ...title, position: 'bottom' }, mapBounds, canvas);
     const titlePoints = top.paths.filter((path) => path.channel === 'map-title').flatMap((path) => path.points);
     const centreX = (Math.min(...titlePoints.map((point) => point.x)) + Math.max(...titlePoints.map((point) => point.x))) / 2;
 
@@ -97,11 +98,38 @@ describe('map annotations', () => {
     expect(formatMapCoordinates(mapBounds)).toBe('45.9200 N / 6.8700 E');
   });
 
-  it('clears map detail behind the title block', () => {
-    const background = mapTitleBackground(title, mapBounds, canvas)!;
+  it('plots every text design font with offsets and a separate double frame', async () => {
+    for (const { value: font } of FONT_GROUPS.flatMap(group => group.options)) {
+      const settings = { ...title, font, frame: 'double' as const, showCoordinates: false };
+      const original = await generateMapTitle(settings, undefined, canvas);
+      const moved = await generateMapTitle({ ...settings, offsetXMm: -10, offsetYMm: 12 }, undefined, canvas);
+      expect(moved.paths.filter(path => path.channel === 'title-frame')).toHaveLength(2);
+      expect(moved.paths[0]!.points[0]!.x).toBeCloseTo(original.paths[0]!.points[0]!.x - 10);
+      expect(moved.paths[0]!.points[0]!.y).toBeCloseTo(original.paths[0]!.points[0]!.y + 12);
+      expect(moved.paths.every(path => path.passId === title.passId && path.preserveGaps)).toBe(true);
+    }
+  });
+
+  it('keeps a long offset title inside the drawable area and preserves raster pressure across cuts', async () => {
+    const settings = { ...title, text: 'Long title '.repeat(12), offsetXMm: 100, offsetYMm: 400, frame: 'rounded' as const };
+    const { paths } = await generateMapTitle(settings, undefined, canvas);
+    const box = mapTitleBackground(paths, settings)!;
+    expect(box[0]!.x).toBeCloseTo(10);
+    expect(box[2]!.x).toBeCloseTo(200);
+    expect(box[2]!.y).toBeCloseTo(287);
+    const y = (box[0]!.y + box[2]!.y) / 2;
+    const stroke = { id: 'stroke', layerId: 'layer-1', passId: 'p', points: [{ x: 0, y, pressure: 0 }, { x: 210, y, pressure: 1 }] };
+    const pieces = maskPathsBehindMapTitle([stroke], paths, settings);
+    expect(pieces[0]!.points.at(-1)!.pressure).toBeCloseTo(10 / 210);
+    expect(pieces[1]!.points[0]!.pressure).toBeCloseTo(200 / 210);
+  });
+
+  it('clears map detail behind the title block', async () => {
+    const { paths } = await generateMapTitle(title, mapBounds, canvas);
+    const background = mapTitleBackground(paths, title)!;
     const y = (background[0]!.y + background[2]!.y) / 2;
     const crossing = { id: 'contour', layerId: 'contours', passId: 'pass-2', points: [{ x: 10, y }, { x: 200, y }] };
-    const visible = maskPathsBehindMapTitle([crossing], title, mapBounds, canvas);
+    const visible = maskPathsBehindMapTitle([crossing], paths, title);
 
     expect(visible).toHaveLength(2);
     expect(visible.every((path) => path.preserveGaps)).toBe(true);

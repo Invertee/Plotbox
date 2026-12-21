@@ -1,3 +1,4 @@
+import { BITMAP_FONT } from './bitmapFont';
 import type { BorderSettings, CanvasSettings, PlotGeometry, PlotPath, Point } from '@plotter/core';
 
 const BORDER_LAYER_ID = 'plot-border';
@@ -88,12 +89,101 @@ function wavyBorder(rect: Rect, settings: BorderSettings, scallops: boolean): Po
   });
 }
 
+// Work clockwise in local edge coordinates. Positive depth points into the page.
+function decorativeBorder(rect: Rect, settings: BorderSettings): PlotPath[] {
+  const { left, top, right, bottom } = rect;
+  const width = right - left, height = bottom - top;
+  const depth = Math.min(Math.max(0.1, settings.amplitudeMm), width / 4, height / 4);
+  const spacing = Math.max(1, settings.spacingMm);
+  const paths: PlotPath[] = [];
+  const add = (points: Point[], closed = false) => paths.push({
+    id: `plot-border-${paths.length}`, layerId: BORDER_LAYER_ID, passId: settings.passId,
+    channel: BORDER_LAYER_ID, points, closed, preserveGaps: true,
+  });
+  if (settings.pattern === 'double' || settings.pattern === 'scale') {
+    for (const d of [0, depth]) add([
+      { x: left + d, y: top + d }, { x: right - d, y: top + d },
+      { x: right - d, y: bottom - d }, { x: left + d, y: bottom - d },
+    ], true);
+    if (settings.pattern === 'double') return paths;
+  }
+  const edges = [
+    { length: width, point: (x: number, y: number) => ({ x: left + x, y: top + y }) },
+    { length: height, point: (x: number, y: number) => ({ x: right - y, y: top + x }) },
+    { length: width, point: (x: number, y: number) => ({ x: right - x, y: bottom - y }) },
+    { length: height, point: (x: number, y: number) => ({ x: left + y, y: bottom - x }) },
+  ];
+  const phrase = [...((settings.text ?? 'PLOTBOX').trim().toUpperCase() + '   ')];
+  let character = 0;
+  for (const { length, point } of edges) {
+    const span = length - 2 * depth;
+    if (settings.pattern === 'scale') {
+      // Odd divisions leave both corner squares clear. Hatch alternate blocks in one stroke.
+      const blocks = 2 * Math.floor(span / (2 * spacing)) + 1;
+      const rows = Math.ceil(depth / 0.25);
+      for (let i = 0; i < blocks; i += 2) {
+        const a = depth + span * i / blocks, b = depth + span * (i + 1) / blocks;
+        const hatch: Point[] = [];
+        for (let j = 0; j <= rows; j++) {
+          const y = depth * j / rows;
+          hatch.push(point(j % 2 ? b : a, y), point(j % 2 ? a : b, y));
+        }
+        add(hatch);
+      }
+    } else if (settings.pattern === 'text') {
+      const cell = depth / 7;
+      const advance = 6 * cell + Math.max(0, settings.letterSpacingMm ?? 0.8);
+      const count = Math.floor(span / advance);
+      for (let i = 0; i < count; i++) {
+        const letter = phrase[character++ % phrase.length]!;
+        const x = (length - count * advance) / 2 + i * advance;
+        const rows = BITMAP_FONT[letter] ?? BITMAP_FONT['?']!;
+        rows.forEach((row, j) => {
+          for (let col = 0; col < 5; col++) {
+            if (!(row & (16 >> col))) continue;
+            const start = col;
+            while (col < 4 && (row & (8 >> col))) col++;
+            const y = (j + 0.5) * cell;
+            add([point(x + (start + 0.15) * cell, y), point(x + (col + 0.85) * cell, y)]);
+          }
+        });
+      }
+    } else {
+      const cycles = Math.max(1, Math.round(length / spacing));
+      const steps = cycles * 32;
+      for (const strand of settings.pattern === 'braid' ? [-1, 1] : [1]) {
+        const points: Point[] = [];
+        for (let i = 0; i <= steps; i++) {
+          const x = length * i / steps;
+          const t = i * Math.PI / 16;
+          const taper = Math.min(1, x / depth, (length - x) / depth);
+          let u = x, v = (1 - strand * Math.cos(t)) / 2;
+          if (settings.pattern === 'sketch') {
+            v = 0.45 + 0.2 * Math.sin(t) + 0.15 * Math.sin(2.71 * t) + 0.08 * Math.cos(5.13 * t);
+          } else if (settings.pattern === 'loops') {
+            u += length / cycles * 0.24 * Math.sin(t);
+          } else if (settings.pattern === 'signature') {
+            v *= 0.64 + 0.33 * Math.sin(0.37 * t);
+            u += Math.min(depth, length / cycles * 0.4) * v;
+          }
+          points.push(point(Math.min(length, u), depth * v * taper));
+        }
+        add(points);
+      }
+    }
+  }
+  return paths;
+}
+
 function borderPaths(canvas: CanvasSettings, settings: BorderSettings): PlotPath[] {
   if (!settings.enabled) return [];
   const bandWidth = settings.whitespace ? Math.max(0, settings.whitespaceWidthMm) : 0;
   const position = Math.max(0, settings.insetMm) + bandWidth / 2;
   const rect: Rect = { left: position, top: position, right: canvas.widthMm - position, bottom: canvas.heightMm - position };
   if (rect.right <= rect.left || rect.bottom <= rect.top) return [];
+  if (!['straight', 'waves', 'dotted', 'scallops'].includes(settings.pattern)) {
+    return decorativeBorder(rect, settings);
+  }
   const base = { layerId: BORDER_LAYER_ID, passId: settings.passId, channel: 'plot-border' };
   if (settings.pattern === 'dotted') {
     const radius = Math.max(0.18, Math.min(settings.amplitudeMm, settings.spacingMm * 0.3) / 2);
@@ -121,7 +211,7 @@ export function applyPlotBorder(geometry: PlotGeometry, canvas: CanvasSettings, 
     const width = Math.max(0, settings.whitespaceWidthMm);
     const outer = { left: inset, top: inset, right: canvas.widthMm - inset, bottom: canvas.heightMm - inset };
     const inner = { left: inset + width, top: inset + width, right: canvas.widthMm - inset - width, bottom: canvas.heightMm - inset - width };
-    if (outer.right > outer.left && outer.bottom > outer.top && inner.right > inner.left && inner.bottom > inner.top) paths = paths.flatMap(path => knockOutPath(path, outer, inner));
+    if (outer.right > outer.left && outer.bottom > outer.top && inner.right > inner.left && inner.bottom > inner.top) paths = paths.flatMap(path => path.layerId === 'map-title' ? [path] : knockOutPath(path, outer, inner));
   }
   return { ...geometry, paths: [...paths, ...borderPaths(canvas, settings)] };
 }
