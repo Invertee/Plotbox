@@ -188,12 +188,19 @@ export function drawlandLayers(svg: string, canvas: CanvasSettings, passIds: str
   const document = new DOMParser().parseFromString(svg, 'image/svg+xml');
   const raw: RawLayer[] = [];
   let index = 0;
+  const [, , width, height] = (document.documentElement.getAttribute('viewBox') ?? '').split(/\s+/).map(Number);
+  const w = canvas.widthMm - 2 * canvas.marginMm;
+  const h = canvas.heightMm - 2 * canvas.marginMm;
+  const fit = width && height ? Math.min(w / width, h / height) : 1;
+  const left = (canvas.widthMm - (width || w) * fit) / 2;
+  const top = (canvas.heightMm - (height || h) * fit) / 2;
   for (const group of document.querySelectorAll('g[id]')) {
     const paths: SourcePath[] = [];
     for (const line of group.querySelectorAll('polyline')) {
+      if (line.closest('g[id]') !== group) continue;
       const points = (line.getAttribute('points') ?? '').trim().split(/\s+/).map(pair => {
         const [x, y] = pair.split(',').map(Number);
-        return { x: x! + canvas.marginMm, y: y! + canvas.marginMm };
+        return { x: left + x! * fit, y: top + y! * fit };
       });
       if (points.length < 2 || points.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) continue;
       const closed = points.length > 3 && samePoint(points[0]!, points[points.length - 1]!);

@@ -64,10 +64,15 @@ app.post<{ Body: { name?: string; mode?: ProjectMode; canvas?: Partial<CanvasSet
   return reply.code(201).send(createProject({ id, name, mode, state: createDefaultState(mode, canvas) }));
 });
 
-app.put<{ Params: { id: string }; Body: { name?: string; state?: ReturnType<typeof createDefaultState> } }>('/api/projects/:id', async (request, reply) => {
+app.put<{ Params: { id: string }; Querystring: { summary?: string }; Body: { name?: string; state?: ReturnType<typeof createDefaultState> } }>('/api/projects/:id', async (request, reply) => {
   if (!request.body?.state) return reply.code(400).send({ error: 'Project state is required' });
   const project = updateProject(request.params.id, { name: request.body.name, state: request.body.state });
-  return project ?? reply.code(404).send({ error: 'Project not found' });
+  if (!project) return reply.code(404).send({ error: 'Project not found' });
+  if (request.query.summary === 'true') {
+    const { state, ...summary } = project;
+    return summary;
+  }
+  return project;
 });
 
 app.delete<{ Params: { id: string } }>('/api/projects/:id', async (request, reply) => {

@@ -46,6 +46,8 @@ type ProjectRow = {
   state_json: string; created_at: string; updated_at: string;
 };
 
+const summaryColumns = 'id, name, mode, width_mm, height_mm, created_at, updated_at';
+
 const toSummary = (row: ProjectRow): ProjectSummary => ({
   id: row.id,
   name: row.name,
@@ -57,7 +59,7 @@ const toSummary = (row: ProjectRow): ProjectSummary => ({
 });
 
 export function listProjects(): ProjectSummary[] {
-  return (db.prepare('SELECT * FROM projects ORDER BY updated_at DESC').all() as ProjectRow[]).map(toSummary);
+  return (db.prepare(`SELECT ${summaryColumns} FROM projects ORDER BY updated_at DESC`).all() as ProjectRow[]).map(toSummary);
 }
 
 export function getProject(id: string): Project | undefined {
@@ -74,12 +76,13 @@ export function createProject(input: { id: string; name: string; mode: ProjectMo
 }
 
 export function updateProject(id: string, input: { name?: string; state: ProjectState }): Project | undefined {
-  const existing = getProject(id);
+  const row = db.prepare(`SELECT ${summaryColumns} FROM projects WHERE id = ?`).get(id) as ProjectRow | undefined;
+  const existing = row ? toSummary(row) : undefined;
   if (!existing) return undefined;
   const now = new Date().toISOString();
   db.prepare(`UPDATE projects SET name = ?, width_mm = ?, height_mm = ?, state_json = ?, updated_at = ? WHERE id = ?`)
     .run(input.name ?? existing.name, input.state.canvas.widthMm, input.state.canvas.heightMm, JSON.stringify(input.state), now, id);
-  return getProject(id);
+  return { ...existing, name: input.name ?? existing.name, widthMm: input.state.canvas.widthMm, heightMm: input.state.canvas.heightMm, updatedAt: now, state: input.state };
 }
 
 export function deleteProject(id: string): boolean {

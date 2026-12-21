@@ -38,6 +38,7 @@ ENV NODE_ENV=production \
 # The map and overlap engines use glibc. Drawland downloads tiles over HTTPS.
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/apps/server/drawland ./apps/server/drawland
 COPY --from=build /app/apps/server/dist ./apps/server/dist
 COPY --from=build /app/apps/web/dist ./apps/web/dist
 COPY docker-entrypoint.mjs ./docker-entrypoint.mjs

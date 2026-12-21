@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { PlotGeometry, Project, ProjectState } from '@plotter/core';
+import type { PlotGeometry, Project, ProjectState, ProjectSummary } from '@plotter/core';
 
 type EditorStore = {
   project?: Project;
@@ -8,7 +8,7 @@ type EditorStore = {
   updateState: (update: Partial<ProjectState> | ((state: ProjectState) => ProjectState)) => void;
   updateName: (name: string) => void;
   setGeometry: (geometry: PlotGeometry) => void;
-  markSaved: (project?: Project) => void;
+  markSaved: (summary?: ProjectSummary, snapshot?: Project) => void;
 };
 
 export const useEditorStore = create<EditorStore>((set) => ({
@@ -21,5 +21,10 @@ export const useEditorStore = create<EditorStore>((set) => ({
   }),
   updateName: (name) => set((current) => current.project ? ({ project: { ...current.project, name }, dirty: true }) : current),
   setGeometry: (geometry) => set((current) => current.project ? ({ project: { ...current.project, state: { ...current.project.state, geometry } }, dirty: true }) : current),
-  markSaved: (project) => set((current) => ({ project: project ?? current.project, dirty: false })),
+  markSaved: (summary, snapshot) => set((current) => {
+    if (!current.project || (snapshot && current.project !== snapshot) || (summary && summary.id !== current.project.id)) return current;
+    // The server acknowledges this snapshot. Keep its immutable state (and all
+    // preview caches) rather than installing a parsed copy of the same drawing.
+    return { project: summary ? { ...current.project, widthMm: summary.widthMm, heightMm: summary.heightMm, updatedAt: summary.updatedAt } : current.project, dirty: false };
+  }),
 }));

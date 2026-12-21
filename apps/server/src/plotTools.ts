@@ -1,9 +1,22 @@
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
-import { DRAWLAND_STYLES, type DrawlandRequest } from '@plotter/core';
+import { DRAWLAND_STYLES, drawlandControls, drawlandDefaults, type DrawlandRequest } from '@plotter/core';
 import type { FlatGeometryJs } from 'deoverlap';
 
 export function validMap(input: DrawlandRequest): boolean {
-  if (!input || !Object.hasOwn(DRAWLAND_STYLES, input.style) || typeof input.style !== 'string') return false;
+  if (!input || typeof input.style !== 'string' || !Object.hasOwn(DRAWLAND_STYLES, input.style)) return false;
+  if (input.settings !== undefined) {
+    if (!input.settings || typeof input.settings !== 'object' || Array.isArray(input.settings)) return false;
+    for (const [key, value] of Object.entries(input.settings)) {
+      const c = drawlandControls[input.style].find(field => field.key === key);
+      if (!c || !Number.isFinite(value) || value < c.min || value > c.max
+        || Math.abs(Math.round((value - c.min) / c.step) * c.step + c.min - value) > 1e-7) return false;
+    }
+  }
   const { latitude, longitude, scale, bearing, widthMm, heightMm, spacingMm = 0.8 } = input;
   if (!Number.isFinite(spacingMm) || spacingMm < 0.3 || spacingMm > 5) return false;
   return [latitude, longitude, scale, bearing, widthMm, heightMm].every(Number.isFinite)
@@ -12,38 +25,47 @@ export function validMap(input: DrawlandRequest): boolean {
     && scale > 0 && scale * Math.max(widthMm, heightMm) <= 50_000_000;
 }
 
-export async function drawMap(input: DrawlandRequest) {
-  const { default: drawland } = await import('drawland');
+export function drawlandScript(input: DrawlandRequest) {
+  if (!validMap(input)) throw new Error('Invalid map settings');
   const { latitude: lat, longitude: lng, scale, bearing, widthMm, heightMm, style } = input;
-  const frame = { lat, lng, scale, bearing };
-  const output = { ...frame, width: `${widthMm}mm`, height: `${heightMm}mm` } as const;
-  // Only the bundled postcard and allowlisted paper styles are executable.
-  if (style === 'postcard') {
-    const script = drawland.POSTCARD.replace(/output\(\{[\s\S]*?\}\)/, `output(${JSON.stringify({ ...output, tileZoom: 14 })})`);
-    return drawland.draw({ script });
-  }
-  const graph = new drawland.Graph();
-  graph.output(output);
-  if (style === 'pen-atlas') {
-    const spacing = input.spacingMm ?? 0.8;
-    const water = graph.areas.polygons(graph.features.tiles('water'));
-    const parks = graph.areas.polygons(graph.features.tiles('parks', 'forest', 'grass'));
-    const buildings = graph.areas.polygons(graph.features.tiles('buildings'));
-    const roads = graph.modules.roads({ from: graph.features.tiles('roads', 'paths') });
-    graph.draw({ id: 'shore', from: graph.lines.rings(water) });
-    graph.draw({ id: 'water', from: graph.fills.fill({ in: water, pattern: 'waves', spacing }) });
-    graph.draw({ id: 'parks', from: graph.fills.fill({ in: parks, pattern: 'dots', spacing }) });
-    graph.draw({ id: 'streets', from: roads.outlines });
-    graph.draw({ id: 'trails', from: roads.trails, stroke: { style: 'dash', dash: '0.5mm', gap: '0.4mm' } });
-    graph.draw({ id: 'buildings', from: graph.lines.rings(buildings) });
-    graph.draw({ id: 'roofs', from: graph.fills.fill({ in: buildings, pattern: 'lines', angle: 45, spacing }) });
-    graph.compose.mask({ from: water, occludes: ['parks'] });
-    graph.compose.mask({ from: roads.area, occludes: ['water', 'parks'] });
-    graph.compose.mask({ from: buildings, occludes: ['water', 'parks', 'streets', 'trails'] });
-  } else {
-    graph.view({ id: 'map', ...frame }, style);
-  }
-  return drawland.draw({ profile: graph });
+  const frame = { lat, lng, scale, bearing, width: widthMm, height: heightMm,
+    tileZoom: style === 'postcard' ? 14 : undefined };
+  const settings = { ...drawlandDefaults(style), ...input.settings, spacing: input.spacingMm ?? 0.8 };
+  const source = readFileSync(new URL(`../drawland/styles/${style}.js`, import.meta.url), 'utf8');
+  return `const settings = ${JSON.stringify(settings)}\n` +
+    source.replace('output(frame)', `output(${JSON.stringify(frame)})`);
+}
+
+type Result = { svg: string } | { error: string };
+
+export function renderScript(script: string, signal: AbortSignal, progress: (line: string) => void) {
+  return new Promise<Result>((resolve, reject) => {
+    const worker = fileURLToPath(new URL('../drawland/render.cjs', import.meta.url));
+    const child = spawn(process.execPath, [worker], { windowsHide: true, signal });
+    child.on('error', reject);
+    child.stdin.on('error', reject);
+    child.stdin.end(script);
+    let output = '';
+    let diagnostic = '';
+    child.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
+    createInterface({ input: child.stderr }).on('line', line => {
+      if (!line.startsWith('✓')) {
+        diagnostic = (diagnostic + line + '\n').slice(-2000);
+        return;
+      }
+      // Nested views can report a parent's total alongside a child's count.
+      const summary = line.slice(1).trim().replace(/\s+/g, ' ')
+        .replace(/^(\S+) (\d+)\/(\d+)/, (match, name, done, total) =>
+          Number(done) > Number(total) ? name + ' ' + done : match)
+        .replace(/^\$fills\.fill_\d+/, 'fill')
+        .replace(/ · (?:transportation,|\$).*/, '');
+      progress(summary.slice(0, 120));
+    });
+    child.on('close', code => {
+      if (code !== 0) return reject(new Error(diagnostic || 'Drawland stopped'));
+      try { resolve(JSON.parse(output)); } catch (error) { reject(error); }
+    });
+  });
 }
 
 type OverlapRequest = { strokes: number[][]; tolerance: number };
@@ -60,17 +82,25 @@ export async function removeOverlaps(strokes: number[][], tolerance: number) {
 export function registerPlotTools(app: FastifyInstance) {
   app.post<{ Body: DrawlandRequest }>('/api/maps/drawland', async (request, reply) => {
     if (!validMap(request.body)) return reply.code(400).send({ error: 'Choose a Drawland style and a valid map region up to 50 km across.' });
-    try {
-      const map = await drawMap(request.body);
-      const strokes = map.groups.reduce((sum, group) => sum + group.strokes, 0);
-      if (!strokes) return reply.code(422).send({ error: 'No strokes here. Choose another style or location.' });
-      const svg = map.svg;
-      if (strokes > 120_000 || svg.length > 12_000_000) return reply.code(422).send({ error: 'This map is too detailed. Zoom in or choose a simpler style.' });
-      return { svg };
-    } catch (error) {
-      request.log.error(error);
-      return reply.code(502).send({ error: 'Drawland could not render this region. Check the map connection or try a different style.' });
+    const controller = new AbortController();
+    reply.raw.once('close', () => controller.abort());
+    const stream = request.headers.accept === 'application/x-ndjson' ? new PassThrough() : undefined;
+    const progress = (line: string) => stream?.write(JSON.stringify({ progress: line }) + '\n');
+    if (stream) {
+      reply.type('application/x-ndjson').header('X-Accel-Buffering', 'no').send(stream);
+      progress('Preparing map');
     }
+    try {
+      const result = await renderScript(drawlandScript(request.body), controller.signal, progress);
+      if (stream) stream.end(JSON.stringify(result) + '\n');
+      else return reply.code('error' in result ? 422 : 200).send(result);
+    } catch (error) {
+      if (!controller.signal.aborted) request.log.error(error);
+      const result = { error: 'Drawland could not render this map. Check the data connection or try a different style.' };
+      if (stream) stream.end(JSON.stringify(result) + '\n');
+      else return reply.code(502).send(result);
+    }
+    return reply;
   });
 
   app.post<{ Body: OverlapRequest }>('/api/deoverlap', async (request, reply) => {

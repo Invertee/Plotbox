@@ -124,7 +124,7 @@ function TileEditor({ state, updateState, paperRef, scene }: Props & { scene: Re
       </>}
     </div>
     {editing && <>
-      <svg ref={svgRef} className="iso-tile-overlay" tabIndex={0} role="application" aria-label="Isometric tile editor" viewBox={`0 0 ${canvas.widthMm} ${canvas.heightMm}`}
+      <svg ref={svgRef} data-viewport-overlay className="iso-tile-overlay" tabIndex={0} role="application" aria-label="Isometric tile editor" viewBox={`0 0 ${canvas.widthMm} ${canvas.heightMm}`}
         style={{ width: size.width, height: size.height, left: size.left, top: size.top, transform: `translate(-50%, -50%) translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}
         onPointerDown={event => start(event)} onPointerMove={event => {
           if (!drag.current) return;

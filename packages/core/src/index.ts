@@ -41,6 +41,8 @@ export interface PlotGeometry {
   generatedAt: string;
   generator: string;
   colourSeparation?: ColourSeparationResult;
+  /** Exact section boundaries from the current render, including blank tiles. */
+  linearMosaic?: { settingsKey: string; tiles: { id: number; polygon: Point[] }[] };
 }
 
 export interface ColourTreatment {
@@ -246,19 +248,12 @@ export interface PlotLayer {
 
 export type MapShape = 'rectangle' | 'square' | 'circle';
 
-export const DRAWLAND_STYLES = {
-  postcard: 'Postcard',
-  'city-grain': 'City Grain',
-  'napkin-sketch': 'Napkin Sketch',
-  'beton-brut': 'Béton Brut',
-  'tree-line': 'Tree Line',
-  'salt-and-stone': 'Salt and Stone',
-  'lead-line': 'Lead Line',
-  'pen-atlas': 'Pen Atlas · adjustable fills',
-} as const;
+import type { DrawlandStyle, DrawlandValues } from './drawland';
+export * from './drawland';
 
 export interface DrawlandRequest {
-  style: keyof typeof DRAWLAND_STYLES;
+  style: DrawlandStyle;
+  settings?: DrawlandValues;
   spacingMm?: number;
   latitude: number;
   longitude: number;
@@ -269,6 +264,7 @@ export interface DrawlandRequest {
 }
 
 export interface MapSettings {
+  drawlandSettings?: Partial<Record<DrawlandStyle, DrawlandValues>>;
   drawlandStyle?: DrawlandRequest['style'];
   drawlandSpacingMm?: number;
   bearing?: number;

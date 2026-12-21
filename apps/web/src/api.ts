@@ -18,10 +18,33 @@ export const api = {
   listProjects: () => request<ProjectSummary[]>('/api/projects'),
   getProject: (id: string) => request<Project>(`/api/projects/${id}`),
   createProject: (input: { name: string; mode: ProjectMode; canvas: Partial<CanvasSettings> }) => request<Project>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
-  saveProject: (id: string, name: string, state: ProjectState) => request<Project>(`/api/projects/${id}`, { method: 'PUT', body: JSON.stringify({ name, state }) }),
+  saveProject: (id: string, name: string, state: ProjectState) => request<ProjectSummary>(`/api/projects/${id}?summary=true`, { method: 'PUT', body: JSON.stringify({ name, state }) }),
   deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
   searchMaps: (query: string) => request<MapSearchResult[]>(`/api/maps/search?q=${encodeURIComponent(query)}`),
-  drawland: (input: DrawlandRequest, signal: AbortSignal) => request<{ svg: string }>('/api/maps/drawland', { signal, method: 'POST', body: JSON.stringify(input) }),
+  async drawland(input: DrawlandRequest, signal: AbortSignal, progress: (line: string) => void) {
+    const response = await fetch('/api/maps/drawland', {
+      signal, method: 'POST', body: JSON.stringify(input),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+    });
+    if (!response.ok) throw new Error((await response.json()).error ?? response.statusText);
+    if (!response.body) throw new Error('No map response.');
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let pending = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error('Map connection interrupted. Try again.');
+      // Only scan new data. The final SVG can span hundreds of chunks.
+      const parts = value.split('\n');
+      pending += parts.shift();
+      for (const part of parts) {
+        const event = JSON.parse(pending);
+        if (event.error) throw new Error(event.error);
+        if (event.svg) return event.svg as string;
+        progress(event.progress);
+        pending = part;
+      }
+    }
+  },
   deoverlap: (strokes: number[][], tolerance: number) => request<{ index: number; coords: number[] }[]>('/api/deoverlap', { method: 'POST', body: JSON.stringify({ strokes, tolerance }) }),
   importMap: (input: { north: number; south: number; east: number; west: number; name: string; dataSource: 'openstreetmap' | 'terrain' | 'both'; contourInterval?: number; relief?: boolean }) => request<ImportedMap>('/api/maps/import', { method: 'POST', body: JSON.stringify(input) }),
   uploadFluidNCFile: (input: { address: string; projectName: string; filename: string; content: string }) => request<{ path: string }>('/api/fluidnc/upload', { method: 'POST', body: JSON.stringify(input) }),

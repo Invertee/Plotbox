@@ -5,6 +5,10 @@ export { PALETTES as insectPalettes, newSpecimenName } from './vendor/insectdraw
 import { TEXT_DESIGN } from './textDesign';
 export { TEXT_DESIGN, generateTextDesign } from './textDesign';
 import { ISOMETRIC_MAZE, generateIsometricMaze } from './isometricMaze';
+import { LINEAR_BLOCKS } from './linearBlocks';
+export { LINEAR_BLOCKS, generateLinearBlocks, linearBlockSections } from './linearBlocks';
+export { buildLinearMosaic, buildLinearShapes, hitLinearMosaicTile, linearMosaicTileStyle, linearMosaicOverrides, linearMosaicAutomaticPassId } from './linearMosaic';
+export type { LinearMosaicStyle, LinearMosaicTile, LinearMosaicOverride } from './linearMosaic';
 export { ISOMETRIC_MAZE, generateIsometricMaze, buildIsometricMaze } from './isometricMaze';
 export type { MazeCell, IsometricMazeLayout } from './isometricMaze';
 import type { CanvasSettings, PlotGeometry, PlotLayer, PlotPath, Point, SourcePath } from '@plotter/core';
@@ -46,6 +50,7 @@ export const ALGORITHMS: AlgorithmDefinition[] = [
   TEXT_DESIGN,
   INSECT,
   ISOMETRIC_MAZE,
+  LINEAR_BLOCKS,
   { id: 'raster.straight-lines', name: 'Straight line sketch', group: 'raster', worker: true, controls: [
     { key: 'lineDensity', label: 'Lines', type: 'range', min: 0.2, max: 3, step: 0.1, default: 1.2 },
     { key: 'tonePower', label: 'Tone contrast', type: 'range', min: 0.5, max: 2.5, step: 0.05, default: 1 },

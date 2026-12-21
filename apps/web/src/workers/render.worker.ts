@@ -5,6 +5,7 @@ import { generateRelief, generateIsometric, addPaintPressure, generateSpiroglyph
 import { turtleDraw } from 'turtletoy';
 import { generateIsometricMaze } from '@plotter/algorithms';
 import { INSECT, generateInsect, TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
+import { generateLinearBlocks } from '@plotter/algorithms';
 
 type Job = {
   terrain?: TerrainData;
@@ -227,6 +228,14 @@ function rasterGeometry(job: Job): PlotGeometry {
     return job.algorithmId === 'raster.paint-scribble'
       ? addPaintPressure(combined, smoothSample, job.settings, job.algorithmId)
       : combined;
+  } else if (job.algorithmId === 'raster.linear-blocks') {
+    const imageBounds = {
+      minX: Math.max(bounds.minX, placement.x), minY: Math.max(bounds.minY, placement.y),
+      maxX: Math.min(bounds.maxX, placement.x + placement.width), maxY: Math.min(bounds.maxY, placement.y + placement.height),
+    };
+    return generateLinearBlocks(imageBounds, job.settings, sample, drawingPassIds,
+      value => progress(job.jobId, 0.1 + value * 0.85, job.settings.sectionAxis === 'shapes' ? 'Drawing shaped sections' : job.settings.sectionAxis === 'mosaic' ? 'Drawing mosaic tiles' : 'Drawing folded linear tones'),
+      job.passes.filter(pass => pass.enabled && !pass.id.startsWith('scribble-colour-pass-')).map(pass => pass.id));
   } else if (job.algorithmId === 'raster.spiroglyph') {
     progress(job.jobId, 0.2, 'Sampling spiral tones');
     return generateSpiroglyph(bounds, job.settings, sample, drawingPassIds);
