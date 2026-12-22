@@ -1,5 +1,7 @@
 import { hatchSourcePath } from './vectorHatching';
 import { tileRandom } from './tileRandom';
+import { GLYPHSCAPE, generateGlyphscape } from './glyphscape';
+export { GLYPHSCAPE, generateGlyphscape, glyphPreview, themes as glyphThemes, themeNames as glyphThemeNames, readPins as glyphPins, type Pin as GlyphPin } from './glyphscape';
 import { FACE_GENERATOR, generateFaces } from './faces';
 export { FACE_GENERATOR, FACE_PIECES, generateFaces, faceLayout, facePiecePreview, faceTiles, faceEdits, type FaceTile, type FaceEdit } from './faces';
 import { INSECT, generateInsect } from './insects';
@@ -53,6 +55,7 @@ export const ALGORITHMS: AlgorithmDefinition[] = [
   TEXT_DESIGN,
   INSECT,
   FACE_GENERATOR,
+  GLYPHSCAPE,
   ISOMETRIC_MAZE,
   LINEAR_BLOCKS,
   { id: 'raster.straight-lines', name: 'Straight line sketch', group: 'raster', worker: true, controls: [
@@ -822,6 +825,7 @@ function stippleMarkPaths(point: Point, size: number, style: string): Point[][] 
 export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: Record<string, number | string | boolean>, passIds: string[], onProgress?: (value: number, stage: string) => void): PlotGeometry {
   if (id === INSECT.id) return generateInsect(canvas, settings, passIds);
   if (id === FACE_GENERATOR.id) return generateFaces(canvas, settings, passIds, onProgress);
+  if (id === GLYPHSCAPE.id) return generateGlyphscape(canvas, settings, passIds, onProgress);
   if (id === ISOMETRIC_MAZE.id) return generateIsometricMaze(canvas, settings, passIds);
   const bounds = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
   const primary = passIds[0] ?? 'pass-1';

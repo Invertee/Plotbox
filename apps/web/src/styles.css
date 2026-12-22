@@ -497,3 +497,25 @@ input[type=range] { height: 4px; padding: 0; accent-color: var(--green); }
 .render-progress footer { gap: 12px; }
 
 .retry-render { background: transparent; color: white; border: 0; text-decoration: underline; cursor: pointer; }
+
+.glyphscape { font-size: 12px; }
+.glyphscape details { border-top: 1px solid var(--line); }
+.glyphscape summary { font-weight: 700; padding: 10px 0 2px; cursor: pointer; }
+.glyphscape summary::after { content: '+'; font-size: 16px; }
+.glyphscape details[open] summary::after { content: '−'; }
+.glyphscape details > .stack { padding: 10px 0 5px; }
+.glyphscape small { color: var(--muted); font-size: 11px; }
+.glyphscape .field-row { margin: 0; align-items: end; }
+.glyphscape .button { font-size: 12px; padding: 5px 8px; min-height: 34px; }
+.gs-themes { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.gs-inks, .gs-pin { display: flex; align-items: center; gap: 6px; }
+.gs-inks input { height: 30px; padding: 1px; cursor: pointer; }
+.gs-swatch { width: 13px; height: 13px; border-radius: 50%; }
+.gs-library { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.gs-library button { display: grid; justify-items: center; align-content: end; gap: 6px; padding: 6px 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); font-size: 10px; cursor: pointer; }
+.gs-library button:hover, .gs-library [aria-pressed=true] { border-color: var(--green); background: #eaf1e0; }
+.gs-library svg { height: auto; max-height: 44px; max-width: 60px; width: auto; }
+.gs-pin .button { flex: 1; }
+.gs-stage { container-type: size; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.gs-stage .paper { min-width: 0; min-height: 0; height: auto; }
+.gs-stage .paper.gs-placing { cursor: crosshair; }

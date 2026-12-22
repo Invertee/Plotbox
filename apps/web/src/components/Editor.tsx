@@ -2,7 +2,7 @@ import { NumberInput } from './NumberInput';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Cable, ChevronDown, ChevronUp, Download, FileImage, ImageDown, LocateFixed, Maximize2, Play, Plus, RefreshCw, Save, Terminal, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { BLADE_ANGLE_STEPS, isometricLayers, DEFAULT_BORDER, DEFAULT_HAND_DRAWN, DEFAULT_PREPROCESS, DEFAULT_RASTER_PLACEMENT, DEFAULT_TURTLE_PLACEMENT, PAPER_COLOURS, type BorderPattern, type PaperColour, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
-import { ALGORITHMS, FACE_GENERATOR, faceTiles, type FaceTile, algorithmDefaults, generateMapAnnotations, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
+import { ALGORITHMS, GLYPHSCAPE, FACE_GENERATOR, faceTiles, type FaceTile, algorithmDefaults, generateMapAnnotations, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
 import type { GCodeDocument } from '@plotter/gcode';
 import { greetingCardLayout, handDrawnGeometry, applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
 import { RenderProgress } from './RenderProgress';
@@ -19,6 +19,7 @@ import { ReliefPanel } from './ReliefPanel';
 import { IsometricPanel } from './IsometricPanel';
 import { IsometricCanvasEditor } from './IsometricCanvasEditor';
 import { InsectPanel } from './InsectPanel';
+import { ensureGlyphscapePens, GlyphscapePanel, stampGlyph, type Stamp } from './GlyphscapePanel';
 import { FacePanel } from './FacePanel';
 import { ColourSeparationPanel } from './ColourSeparationPanel';
 import { LinearBlocksPanel, LINEAR_LAYOUT_KEYS } from './LinearBlocksPanel';
@@ -170,6 +171,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   const [controlOpen, setControlOpen] = useState(false);
   const [paintCapture, setPaintCapture] = useState<{ penId: string; passName: string }>();
   const [selectedRegion, setSelectedRegion] = useState('');
+  const [stamp, setStamp] = useState<Stamp>();
   const [faceId, setFaceId] = useState<string>();
   const [redrawNonce, setRedrawNonce] = useState(0);
   const renderJob = useRef(0);
@@ -239,7 +241,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     ? faceTiles(project.state.canvas, project.state.algorithmSettings) : undefined,
     [algorithmId, project?.state.canvas, project?.state.algorithmSettings]);
   const selectedFace = tiles?.find(tile => tile.id === faceId);
-  useEffect(() => { setFaceId(undefined); }, [projectId, algorithmId]);
+  useEffect(() => { setStamp(undefined); setFaceId(undefined); }, [projectId, algorithmId]);
   const settingsKey = JSON.stringify(project?.state.algorithmSettings ?? {});
   const preprocessKey = JSON.stringify(project?.state.preprocess ?? {});
   const placementKey = JSON.stringify(project?.state.rasterPlacement ?? DEFAULT_RASTER_PLACEMENT);
@@ -336,9 +338,22 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     ? ['raster.tonal-area-fill', 'raster.colour-tonal-area-fill', 'raster.colour-separation'].includes(algorithm.id)
     : project.mode === 'raster' ? algorithm.group === 'raster' : algorithm.group !== 'raster');
   const definition = ALGORITHMS.find((item) => item.id === state.algorithmId);
-  const updateAlgorithm = (nextId: string) => updateState({ algorithmId: nextId, algorithmSettings: algorithmDefaults(nextId), layers: state.layers.map((layer) => ({ ...layer, algorithmId: nextId })), ...(nextId === 'raster.continuous-scribble' ? {} : ensureScribbleColourPasses([], state.passes, state.pens)) });
+  const updateAlgorithm = (nextId: string) => {
+    const algorithmSettings = algorithmDefaults(nextId);
+    const tools = nextId === 'raster.continuous-scribble' ? {} : ensureScribbleColourPasses([], state.passes, state.pens);
+    updateState({
+      algorithmId: nextId, algorithmSettings,
+      layers: state.layers.map(layer => ({ ...layer, algorithmId: nextId })),
+      ...(nextId === GLYPHSCAPE.id ? ensureGlyphscapePens(state, Number(algorithmSettings.colourCount)) : tools),
+    });
+  };
   const resetColours = () => ({ colourSeparation: { colours: {}, regions: {} }, passes: state.passes.filter(p => !p.id.startsWith('colour-pass-')), pens: state.pens.filter(p => !p.id.startsWith('colour-pen-')) });
   const changeAlgorithmSettings = (algorithmSettings: ProjectState['algorithmSettings']) => {
+    if (state.algorithmId === GLYPHSCAPE.id) {
+      const count = Number(algorithmSettings.colourCount);
+      updateState({ algorithmSettings, ...(count > state.passes.length ? ensureGlyphscapePens(state, count) : {}) });
+      return;
+    }
     const paletteKeys = ['colourCount', 'minRegionPixels', 'skipPaper', 'paperCutoff', 'cleanEdges'];
     const changesPalette = paletteKeys.some(key => state.algorithmSettings[key] !== algorithmSettings[key]);
     const usesAutomaticColours = state.algorithmId === 'raster.colour-separation' || state.algorithmId === 'raster.colour-tonal-area-fill';
@@ -410,7 +425,8 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         <button className="button quiet full" onClick={() => updateState({ preprocess: { ...DEFAULT_PREPROCESS } })}><RefreshCw size={15} /> Reset preprocessing</button>
       </Panel>}
       {(project.mode === 'raster' || project.mode === 'engraving' || project.mode === 'generative') && <Panel title={project.mode === 'engraving' ? 'Engraving pattern' : project.mode === 'raster' ? 'Vectorisation' : 'Generator'} open>
-        <label>Algorithm<select value={state.algorithmId} onChange={(event) => updateAlgorithm(event.target.value)}>{algorithms.map((algorithm) => <option value={algorithm.id} key={algorithm.id}>{algorithm.name}</option>)}</select></label>
+        <label>Algorithm<select value={state.algorithmId} onChange={(event) => updateAlgorithm(event.target.value)}>{algorithms.filter(algorithm => algorithm.id !== GLYPHSCAPE.id).map((algorithm) => <option value={algorithm.id} key={algorithm.id}>{algorithm.name}</option>)}
+          {project.mode === 'generative' && <optgroup label="Illustrated scenes"><option value={GLYPHSCAPE.id}>Glyphscape</option></optgroup>}</select></label>
         {state.algorithmId === 'generative.insectdraw' && <InsectPanel state={state} updateState={updateState} />}
         {state.algorithmId === 'generative.text' && <p className="panel-copy">Text wraps at the safe margins and scales down to fit the page when needed. Unsupported characters plot as question marks.</p>}
         {state.algorithmId === 'generative.isometric-maze' && <><p className="panel-copy">Connected terraces, stairways and tower rooftops form a seeded city maze. Gaps separate unconnected terraces; monuments mark dead ends. Start at S and reach E. Zero extra connections gives a single solution; increase it to add alternate routes.</p><p className="panel-copy">Rotation and viewing elevation preserve the map. Use 90° elevation for a plan view. The first pen draws architecture, the second draws landmarks, and the third draws the optional dashed solution (falling back to the available pens). Foreground buildings hide paths behind them in both preview and export.</p><button className="button quiet full" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, seed: Math.floor(Math.random() * 999999) + 1 })}><RefreshCw size={15} /> New maze seed</button><div className="field-row compact"><button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, rotation: 45, elevation: 35 })}>Isometric view</button><button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, rotation: 0, elevation: 90 })}>Plan view</button></div></>}
@@ -428,10 +444,11 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {(state.algorithmId === 'raster.paint-scribble' || state.algorithmId === 'raster.paint-scanlines') && <p className="panel-copy">This paint-aware variant stores image tone as brush pressure. Assign the pass to Paint below and enable variable Z to map highlights and shadows across the configured contact range.</p>}
         {state.algorithmId === 'generative.turtle' && <TurtlePlacementPanel state={state} updateState={updateState} rendering={render.active} redraw={() => setRedrawNonce(value => value + 1)} />}
         {state.algorithmId === 'raster.linear-blocks' && <LinearBlocksPanel settings={state.algorithmSettings} onChange={changeAlgorithmSettings} canvas={state.canvas} placement={state.rasterPlacement} sourceImage={state.sourceImage} passes={state.passes.filter(pass => !pass.id.startsWith('scribble-colour-pass-'))} />}
-        {state.algorithmId === FACE_GENERATOR.id ? <FacePanel state={state} onChange={changeAlgorithmSettings} face={selectedFace} onDone={() => setFaceId(undefined)} /> :
+        {state.algorithmId === GLYPHSCAPE.id ? <GlyphscapePanel state={state} change={changeAlgorithmSettings} updateState={updateState} stamp={stamp} setStamp={setStamp} /> :
+          state.algorithmId === FACE_GENERATOR.id ? <FacePanel state={state} onChange={changeAlgorithmSettings} face={selectedFace} onDone={() => setFaceId(undefined)} /> :
           definition?.controls.filter(control => (state.algorithmId !== 'raster.linear-blocks' || !LINEAR_LAYOUT_KEYS.has(control.key)) && (!control.key.startsWith('underlay') || Boolean(state.algorithmSettings.colourUnderlay)) && (!control.visibleWhen || (state.algorithmSettings[control.visibleWhen.key] ?? definition.controls.find(item => item.key === control.visibleWhen?.key)?.default) === control.visibleWhen.value)).map((control) => control.type === 'textarea' ? <label key={control.key}>{control.label}<textarea rows={control.rows ?? 10} maxLength={control.maxLength} spellCheck={control.spellCheck ?? false} value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })} /></label> : control.type === 'boolean' ? <label className="check-field" key={control.key}><input type="checkbox" checked={Boolean(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.checked })} /> {control.label}</label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}{control.optionGroups?.map((group) => <optgroup key={group.label} label={group.label}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label> : <RangeField key={control.key} label={control.label} unit={control.unit} value={Number(state.algorithmSettings[control.key] ?? control.default)} min={control.min ?? 0} max={control.max ?? 100} step={control.step} numberOnly={control.type === 'number'} onChange={(value) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: value })} />)}
         {state.algorithmId === 'raster.straight-lines' && state.algorithmSettings.secondPass === true && <label>Definition pen pass<select value={definitionPassId} disabled={!definitionPasses.length} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, definitionPassId: event.target.value })}>{definitionPasses.map(pass => <option value={pass.id} key={pass.id}>{pass.name}</option>)}</select>{!definitionPasses.length && <small>Add a second pass under Pens &amp; passes.</small>}</label>}
-        {!selectedFace && <button className="button quiet full" onClick={() => changeAlgorithmSettings(algorithmDefaults(state.algorithmId))}><RefreshCw size={15} /> Reset {project.mode === 'raster' ? 'vectorisation' : 'generator'} settings</button>}
+        {!selectedFace && <button className="button quiet full" onClick={() => { setStamp(undefined); changeAlgorithmSettings(algorithmDefaults(state.algorithmId)); }}><RefreshCw size={15} /> Reset {project.mode === 'raster' ? 'vectorisation' : 'generator'} settings</button>}
       </Panel>}
       {state.algorithmId === 'raster.colour-separation' && <Panel title="Colours & pieces" open><ColourSeparationPanel state={state} updateState={updateState} selected={selectedRegion} setSelected={setSelectedRegion} engraving={project.mode === 'engraving'} /></Panel>}
       {(project.mode === 'svg' || isMap || project.mode === 'linocut') && <Panel title="Layers & treatments" open><VectorLayerEditor state={state} updateState={updateState} /></Panel>}
@@ -458,7 +475,10 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         <p className="panel-copy">{project.mode === 'linocut' ? 'Geometry is clipped to the safe area. Straight-blade output is split into indexed direction groups, lifted between groups, and never joined across gaps.' : project.mode === 'engraving' ? 'Paths are clipped to the tile safe area, lifted to clearance Z between cuts, and ordered to reduce travel. Export separate files for each enamel colour if you want to inspect or machine them independently.' : 'Geometry is clipped to the safe area. G-code output uses nearest-neighbour path ordering and automatically chooses the shorter path direction.'}</p></Panel>
     </aside>
     <section className="workspace">
-      <CanvasPreview state={state} faces={tiles} selectedFace={selectedFace} selectFace={setFaceId} geometry={outputGeometry!} updateState={updateState} selectedRegion={state.algorithmId === 'raster.colour-separation' && state.geometry.colourSeparation?.regions.some(r => r.id === selectedRegion) ? selectedRegion : undefined} />
+      <CanvasPreview state={state} placeGlyph={stamp && state.algorithmId === GLYPHSCAPE.id ? point => {
+        changeAlgorithmSettings(stampGlyph(state, stamp, point));
+        setStamp(undefined);
+      } : undefined} faces={tiles} selectedFace={selectedFace} selectFace={setFaceId} geometry={outputGeometry!} updateState={updateState} selectedRegion={state.algorithmId === 'raster.colour-separation' && state.geometry.colourSeparation?.regions.some(r => r.id === selectedRegion) ? selectedRegion : undefined} />
       <div className={`render-status ${render.error ? 'failed' : ''}`}>
         {render.stopped && <button className="retry-render" onClick={() => setRedrawNonce(value => value + 1)}>Redraw</button>}
         <span>{render.error ?? render.message}</span><span>{(outputGeometry?.paths.length ?? state.geometry.paths.length).toLocaleString()} paths · {(drawingLength / 1000).toFixed(1)} m drawing</span>
@@ -591,7 +611,10 @@ function PenPassEditor({ state, updateState, cutting, engraving, onCapturePaintW
     const pen = state.pens.find((item) => item.id === pass.penId);
     if (!pen) return null;
     return <div className="pass-card" key={pass.id}>
-      <div className="pass-head"><label className="check-field"><input type="checkbox" checked={pass.enabled} onChange={(event) => updatePass(pass.id, { enabled: event.target.checked })} /><strong>{pass.name}</strong></label>{state.passes.length > 1 && !pass.id.startsWith('colour-pass-') && !pass.id.startsWith('scribble-colour-pass-') && <button className="icon-button small" onClick={() => updateState({ passes: state.passes.filter((item) => item.id !== pass.id), pens: state.pens.filter((item) => item.id !== pen.id) })}><Trash2 /></button>}</div>
+      <div className="pass-head"><label className="check-field"><input type="checkbox" checked={pass.enabled} onChange={(event) => updatePass(pass.id, { enabled: event.target.checked })} /><strong>{pass.name}</strong></label>{state.passes.length > 1 && !pass.id.startsWith('colour-pass-') && !pass.id.startsWith('scribble-colour-pass-') && <button className="icon-button small" onClick={() => updateState({
+        passes: state.passes.filter(item => item.id !== pass.id), pens: state.pens.filter(item => item.id !== pen.id),
+        ...(state.algorithmId === GLYPHSCAPE.id ? { algorithmSettings: { ...state.algorithmSettings, colourCount: Math.min(Number(state.algorithmSettings.colourCount), state.passes.length - 1) } } : {}),
+      })}><Trash2 /></button>}</div>
       <label>Pass name<input value={pass.name} onChange={(event) => updatePass(pass.id, { name: event.target.value })} /></label>
       <label>Media type<select value={pen.mediaType ?? 'pen'} onChange={(event) => { const mediaType = event.target.value as PenProfile['mediaType']; updatePen(pen.id, mediaType === 'paint' ? { mediaType, paintReloadDistanceMm: pen.paintReloadDistanceMm ?? 150, paintDipDwellSeconds: pen.paintDipDwellSeconds ?? 0.5, paintUsePressure: pen.paintUsePressure ?? true, paintMaxPressureZ: pen.paintMaxPressureZ ?? pen.zDown - 1 } : mediaType === 'blade' ? { mediaType, bladeAngleStep: pen.bladeAngleStep ?? 15 } : mediaType === 'rotary' ? { mediaType, rotaryControl: pen.rotaryControl ?? 'manual', rotaryRpm: pen.rotaryRpm ?? 12000, rotarySpinupSeconds: pen.rotarySpinupSeconds ?? 2 } : { mediaType }); }}><option value="pen">Pen</option><option value="paint">Paint / brush</option><option value="blade">Fixed straight blade</option><option value="rotary">Rotary engraver</option></select></label>
       <div className="pen-name"><input type="color" value={pen.color} onChange={(event) => updatePen(pen.id, { color: event.target.value })} /><input value={pen.name} onChange={(event) => updatePen(pen.id, { name: event.target.value })} /></div>
@@ -621,8 +644,9 @@ function PenPassEditor({ state, updateState, cutting, engraving, onCapturePaintW
   })}<button className="button quiet full" onClick={addPass}><Plus size={15} /> Add pass</button></div>;
 }
 
-function CanvasPreview({ state, geometry, updateState, selectedRegion, faces, selectedFace, selectFace }: {
+function CanvasPreview({ state, placeGlyph, geometry, updateState, selectedRegion, faces, selectedFace, selectFace }: {
   state: ProjectState; geometry: PlotGeometry; updateState: (update: Partial<ProjectState>) => void; selectedRegion?: string;
+  placeGlyph?: (point: { x: number; y: number }) => void;
   faces?: FaceTile[]; selectedFace?: FaceTile; selectFace: (id?: string) => void;
 }) {
   const { canvas, pens, passes, viewport } = state;
@@ -814,7 +838,7 @@ function CanvasPreview({ state, geometry, updateState, selectedRegion, faces, se
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [annotationHitAreas, canvas.heightMm, canvas.marginMm, canvas.paperColour, canvas.widthMm, draggingAnnotationId, hoveredAnnotationId, styleKey, visibilityKey, previewGroups, strokeCache, quality, detailZoom, selectedRegion, selectedFace, mosaicMenu, mosaicSections]);
 
-  return <div className={`canvas-stage${faces ? ' face-stage' : ''}${hoveredAnnotationId ? ' annotation-hover' : ''}${draggingAnnotationId ? ' annotation-dragging' : ''}`} onWheelCapture={(event) => { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); zoom(event.deltaY < 0 ? 1.12 : 0.89, { x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 }); }} onPointerMove={(event) => {
+  return <div className={`canvas-stage${faces ? ' face-stage' : state.algorithmId === GLYPHSCAPE.id ? ' gs-stage' : ''}${hoveredAnnotationId ? ' annotation-hover' : ''}${draggingAnnotationId ? ' annotation-dragging' : ''}`} onWheelCapture={(event) => { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); zoom(event.deltaY < 0 ? 1.12 : 0.89, { x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 }); }} onPointerMove={(event) => {
     if (drag.current) {
       navigation.set({ ...navigation.current, x: drag.current.vx + event.clientX - drag.current.x, y: drag.current.vy + event.clientY - drag.current.y }, false);
       return;
@@ -843,11 +867,12 @@ function CanvasPreview({ state, geometry, updateState, selectedRegion, faces, se
     setMosaicMenu({ tileId, x: event.clientX, y: event.clientY, settingsKey });
   }} onPointerUp={(event) => {
     const start = drag.current;
-    if (faces && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) {
+    if ((faces || placeGlyph) && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) {
       const point = paperPoint(event.clientX, event.clientY);
-      const hit = point && faces.find(tile => Math.abs(point.x - tile.centre) <= tile.width * 0.69
+      if (placeGlyph && point) placeGlyph(point);
+      const hit = point && faces?.find(tile => Math.abs(point.x - tile.centre) <= tile.width * 0.69
         && point.y >= tile.top && point.y <= tile.top + tile.height);
-      selectFace(hit === selectedFace ? undefined : hit?.id);
+      if (faces) selectFace(hit === selectedFace ? undefined : hit?.id);
     }
     if (drag.current) navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); }} onLostPointerCapture={() => { navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); }} onPointerLeave={(event) => { if (!annotationDrag.current) setHoveredAnnotationId(undefined); if (!event.currentTarget.hasPointerCapture(event.pointerId)) { drag.current = undefined; navigation.finish(); } }} onPointerDown={(event) => {
     if (event.button !== 0) return;
@@ -870,7 +895,7 @@ function CanvasPreview({ state, geometry, updateState, selectedRegion, faces, se
     event.currentTarget.setPointerCapture(event.pointerId);
   }}>
     <div className="canvas-toolbar" onPointerDown={(event) => event.stopPropagation()}><button title="Zoom in" onClick={() => zoom(1.2)}><ZoomIn /></button><button title="Zoom out" onClick={() => zoom(0.8)}><ZoomOut /></button><button title="Fit paper" onClick={() => { navigation.set({ zoom: 1, x: 0, y: 0 }); navigation.finish(); }}><Maximize2 /></button><span ref={zoomLabelRef}>{Math.round(viewport.zoom * 100)}%</span><label className="preview-quality"><span>Preview</span><select aria-label="Preview quality" title="Preview quality" value={quality} onChange={(event) => setQuality(event.target.value as PreviewQuality)}>{Object.entries(PREVIEW_QUALITY).map(([value, setting]) => <option value={value} key={value}>{setting.label}</option>)}</select></label></div>
-    <canvas ref={previewRef} className="paper" width={Math.max(1, Math.round(canvas.widthMm * 4))} height={Math.max(1, Math.round(canvas.heightMm * 4))} style={{ aspectRatio: `${canvas.widthMm}/${canvas.heightMm}`, transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }} aria-label="Plot preview" />
+    <canvas ref={previewRef} className={placeGlyph ? 'paper gs-placing' : 'paper'} width={Math.max(1, Math.round(canvas.widthMm * 4))} height={Math.max(1, Math.round(canvas.heightMm * 4))} style={{ width: state.algorithmId === GLYPHSCAPE.id ? `min(90cqw, ${90 * canvas.widthMm / canvas.heightMm}cqh)` : undefined, aspectRatio: `${canvas.widthMm}/${canvas.heightMm}`, transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }} aria-label="Plot preview" />
     {mosaicMenu && <MosaicPassMenu tileId={mosaicMenu.tileId} x={mosaicMenu.x} y={mosaicMenu.y} passes={mosaicPasses} pens={pens} selectedPassId={linearMosaicOverrides(state.algorithmSettings)[mosaicMenu.tileId]?.passId} automaticPassId={mosaicAutomaticPass} automatic={['alternating', 'random'].includes(String(state.algorithmSettings.mosaicPenMode))} onClose={() => setMosaicMenu(undefined)} onAssign={passId => {
       const overrides = linearMosaicOverrides(state.algorithmSettings);
       const next = { ...overrides[mosaicMenu.tileId] };

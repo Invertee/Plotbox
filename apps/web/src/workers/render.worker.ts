@@ -4,7 +4,7 @@ import { calculateImagePlacement, drawableBounds, type Bounds } from '@plotter/g
 import { generateRelief, generateIsometric, addPaintPressure, generateSpiroglyph, generateSpiralBlocks, generateScanlines, generateColourSeparation, generateColourTonalAreaFill, generateScribbleColourUnderlay, generateTonalAreaFill, traceRasterContours, generateContinuousScribble, generateStraightLinePortrait } from '@plotter/algorithms';
 import { turtleDraw } from 'turtletoy';
 
-import { FACE_GENERATOR, generateFaces, TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
+import { FACE_GENERATOR, generateFaces, GLYPHSCAPE, generateGlyphscape, TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
 import { generateAlgorithm, generateVectorLayers, generateMapTitle, generateMapAnnotations, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, generateLinearBlocks } from '@plotter/algorithms';
 
 type Job = {
@@ -557,9 +557,10 @@ async function render(job: Job): Promise<PlotGeometry> {
   }
   if (algorithmId.startsWith('raster.')) return rasterGeometry(job);
   if (algorithmId === 'generative.turtle') return turtleGeometry(job);
-  if (algorithmId === FACE_GENERATOR.id) {
+  if (algorithmId === FACE_GENERATOR.id || algorithmId === GLYPHSCAPE.id) {
     const widths = job.passes.map(pass => job.pens.find(pen => pen.id === pass.penId)?.widthMm ?? 0.3);
-    return generateFaces(canvas, settings, passIds, (value, stage) => progress(jobId, value, stage), widths);
+    const generate = algorithmId === FACE_GENERATOR.id ? generateFaces : generateGlyphscape;
+    return generate(canvas, settings, passIds, (value, stage) => progress(jobId, value, stage), widths);
   }
   if (algorithmId === TEXT_DESIGN.id) {
     progress(jobId, 0, 'Laying out text and tracing glyphs');
