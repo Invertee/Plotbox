@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
-import type { CanvasSettings, GCodeSettings, PenProfile, PlotGeometry, PlotPass } from '@plotter/core';
+import type { GCodeSettings, PenProfile, PlotGeometry, PlotPass } from '@plotter/core';
+import type { OutputPage } from '@plotter/geometry';
 import { api } from '../api';
 import { generateGCode, finitePathSegments } from '@plotter/gcode';
 
@@ -10,7 +11,7 @@ type GCodeJob = {
   passes: PlotPass[];
   pens: PenProfile[];
   settings: GCodeSettings;
-  page: Pick<CanvasSettings, 'widthMm' | 'heightMm'>;
+  page: OutputPage;
   split: boolean;
   visibleLayerIds: string[];
 };

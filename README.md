@@ -47,6 +47,10 @@ Plotbox is a local-first browser application for turning generated artwork, rast
 - Choose **Coastal town** or **Lakeside city** in the isometric scene generator for connected water regions and matching shores; roads stop at the waterfront. Water extent and automatic boats/marine life are adjustable.
 - Use **Edit tiles** above the canvas to drag tiles between grid cells, swap occupied cells, or choose a tile from the placement menu and click to place/replace it. Select a tile to duplicate, delete or rotate ground tiles. Arrow keys move a selection; R rotates; Delete removes; Ctrl/Cmd+Z undoes (Shift redoes). Alt-drag pans and the wheel zooms. Manual layouts autosave with the project and are used for the plot preview and G-code. **Return to generated layout** reapplies the generator; **Reload glyphs** updates the artwork while retaining tile positions.
 
+## Greeting card mode
+
+For an A5 project, enable **Greeting card mode** under **Paper & safe area**. The editor shows the A5 front. PNG and G-code export at full scale on a 210 × 297 mm A4 sheet, with the design centred below the fold. Fold the blank half behind the printed half. Portrait designs turn 90° clockwise to fit the lower panel. Use **Sheet rotation** in G-code export if you load the A4 sheet sideways.
+
 ## Hand-drawn pen strokes
 
 Open **Post processing** and enable **Hand-drawn pen strokes**. The project saves the controls and seed separately from the source geometry. Toggle the effect to compare, or use **Try next seed** for a different drawing with the same amounts.

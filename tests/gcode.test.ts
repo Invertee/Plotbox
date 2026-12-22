@@ -19,6 +19,38 @@ const settings: GCodeSettings = { origin: 'bottom-left', travelFeed: 5000, parkX
 
 describe('G-code output', () => {
   it.each([
+    { widthMm: 210, heightMm: 148, origin: 'top-left', expected: [[30, 188.75], [50, 208.75]] },
+    { widthMm: 210, heightMm: 148, origin: 'bottom-left', expected: [[30, 108.25], [50, 88.25]] },
+    { widthMm: 148, heightMm: 210, origin: 'top-left', expected: [[170, 178.75], [150, 198.75]] },
+  ] as const)('places the A5 front on A4 with $widthMm mm artwork and $origin origin', ({ widthMm, heightMm, origin, expected }) => {
+    const [document] = generateGCode('Card', geometry, [passes[1]!], pens, { ...settings, origin }, {
+      preset: 'A5', widthMm, heightMm, greetingCard: true,
+    });
+    const vertices = document!.content.match(/^G[01] X[\d.]+ Y[\d.]+/gm);
+    expect(vertices?.slice(0, 2).map(line => line.slice(3))).toEqual(expect.arrayContaining(expected.map(([x, y]) => `X${x} Y${y}`)));
+    expect(vertices?.at(-1)).toBe('G0 X0 Y0');
+  });
+
+  it('flips the design within the front before rotating the greeting card sheet', () => {
+    const [document] = generateGCode('Card', geometry, [passes[1]!], pens, {
+      ...settings, flipVertical: true, rotation: 90,
+    }, { preset: 'A5', widthMm: 210, heightMm: 148, greetingCard: true }, true);
+    const vertices = document!.content.match(/^G[01] X[\d.]+ Y[\d.]+/gm);
+    expect(vertices?.slice(0, 2).map(line => line.slice(3))).toEqual(expect.arrayContaining(['X40.25 Y180', 'X60.25 Y160']));
+  });
+
+  it('only imposes a greeting card when enabled on A5', () => {
+    for (const page of [
+      { preset: 'custom', greetingCard: true },
+      { preset: 'A5', greetingCard: false },
+    ] as const) {
+      const [document] = generateGCode('Card', geometry, [passes[1]!], pens, settings, { ...page, widthMm: 210, heightMm: 148 });
+      const [standard] = generateGCode('Card', geometry, [passes[1]!], pens, settings, 148);
+      expect(document).toEqual(standard);
+    }
+  });
+
+  it.each([
     { origin: 'top-left', rotation: 90, flipHorizontal: false, split: false, points: [[170, 30], [150, 50]] },
     { origin: 'bottom-left', rotation: 90, flipHorizontal: false, split: true, points: [[170, 118], [150, 98]] },
     { origin: 'bottom-left', rotation: 270, flipHorizontal: true, split: false, points: [[40, 118], [60, 98]] },

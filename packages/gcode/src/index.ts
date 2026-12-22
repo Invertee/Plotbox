@@ -1,5 +1,5 @@
-import { BLADE_ANGLE_STEPS, type CanvasSettings, type GCodeSettings, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type Point } from '@plotter/core';
-import { optimisePathOrder, pathLength, strokeNoise, strokeSeed } from '@plotter/geometry';
+import { BLADE_ANGLE_STEPS, type GCodeSettings, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type Point } from '@plotter/core';
+import { greetingCardLayout, optimisePathOrder, pathLength, strokeNoise, strokeSeed, type OutputPage } from '@plotter/geometry';
 
 export interface GCodeDocument { filename: string; passId?: string; content: string }
 export type GCodeProgress = (value: number, message: string) => void;
@@ -374,30 +374,37 @@ function passGCode(pass: PlotPass, pen: PenProfile, geometry: PlotGeometry, sett
   return lines;
 }
 
-export function generateGCode(projectName: string, geometry: PlotGeometry, passes: PlotPass[], pens: PenProfile[], settings: GCodeSettings, page: number | Pick<CanvasSettings, 'widthMm' | 'heightMm'>, split = false, onProgress?: GCodeProgress): GCodeDocument[] {
+export function generateGCode(projectName: string, geometry: PlotGeometry, passes: PlotPass[], pens: PenProfile[], settings: GCodeSettings, page: number | OutputPage, split = false, onProgress?: GCodeProgress): GCodeDocument[] {
   const sourceHeight = typeof page === 'number' ? page : page.heightMm;
-  const pageWidth = typeof page === 'number' ? undefined : page.widthMm;
+  const sourceWidth = typeof page === 'number' ? undefined : page.widthMm;
+  const card = typeof page === 'number' ? undefined : greetingCardLayout(page);
+  const sheetWidth = card?.widthMm ?? sourceWidth;
+  const sheetHeight = card?.heightMm ?? sourceHeight;
   const clockwise = settings.rotation === 90;
   const counterclockwise = settings.rotation === 270;
   const rotate = clockwise || counterclockwise;
-  if (rotate && !Number.isFinite(pageWidth)) throw new Error('Rotation requires the page width.');
-  if (settings.flipHorizontal && !Number.isFinite(pageWidth)) throw new Error('Horizontal flipping requires the page width.');
-  const pageHeight = rotate ? pageWidth! : sourceHeight;
+  if (rotate && !Number.isFinite(sheetWidth)) throw new Error('Rotation requires the page width.');
+  if (settings.flipHorizontal && !Number.isFinite(sourceWidth)) throw new Error('Horizontal flipping requires the page width.');
+  const pageHeight = rotate ? sheetWidth! : sheetHeight;
   // Saved geometry may contain null coordinates because JSON serialises NaN
   // and Infinity as null. Split at those points instead of joining across an
   // invalid span or failing the entire export in number formatting.
   const paths = geometry.paths.flatMap(finitePathSegments);
-  // Flip relative to the source page, then rotate before changing origin or calculating blade angles.
+  // Flip the design on the front, place it on the card sheet, then rotate the sheet for plotting.
   const safeGeometry = {
     ...geometry,
-    paths: rotate || settings.flipHorizontal || settings.flipVertical ? paths.map((path) => ({
+    paths: card || rotate || settings.flipHorizontal || settings.flipVertical ? paths.map((path) => ({
       ...path,
       points: path.points.map((point) => {
-        const x = settings.flipHorizontal ? pageWidth! - point.x : point.x;
-        const y = settings.flipVertical ? sourceHeight - point.y : point.y;
-        if (clockwise) return { ...point, x: sourceHeight - y, y: x };
-        if (counterclockwise) return { ...point, x: y, y: pageWidth! - x };
-        return { ...point, x, y };
+        const flipped = {
+          ...point,
+          x: settings.flipHorizontal ? sourceWidth! - point.x : point.x,
+          y: settings.flipVertical ? sourceHeight - point.y : point.y,
+        };
+        const placed = card?.place(flipped) ?? flipped;
+        if (clockwise) return { ...placed, x: sheetHeight - placed.y, y: placed.x };
+        if (counterclockwise) return { ...placed, x: placed.y, y: sheetWidth! - placed.x };
+        return placed;
       }),
     })) : paths,
   };

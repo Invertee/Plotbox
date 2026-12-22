@@ -4,7 +4,7 @@ import { ArrowLeft, Cable, ChevronDown, ChevronUp, Download, FileImage, ImageDow
 import { BLADE_ANGLE_STEPS, isometricLayers, DEFAULT_BORDER, DEFAULT_HAND_DRAWN, DEFAULT_PREPROCESS, DEFAULT_RASTER_PLACEMENT, DEFAULT_TURTLE_PLACEMENT, PAPER_COLOURS, type BorderPattern, type PaperColour, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
 import { ALGORITHMS, FACE_GENERATOR, faceTiles, type FaceTile, algorithmDefaults, generateMapAnnotations, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
 import type { GCodeDocument } from '@plotter/gcode';
-import { handDrawnGeometry, applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
+import { greetingCardLayout, handDrawnGeometry, applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
 import { RenderProgress } from './RenderProgress';
 import { api } from '../api';
 import { glyphSvgToPaths } from '../vectorSources';
@@ -89,7 +89,9 @@ function drawPlotPath(context: CanvasRenderingContext2D, plotPath: PlotPath, pap
 }
 
 function renderPngCanvas(state: ProjectState, outputGeometry: PlotGeometry) {
-  const dimensions = pngDimensions(state.canvas.widthMm, state.canvas.heightMm);
+  const card = greetingCardLayout(state.canvas);
+  const { widthMm, heightMm } = card ?? state.canvas;
+  const dimensions = pngDimensions(widthMm, heightMm);
   if (dimensions.width > PNG_EXPORT_MAX_DIMENSION || dimensions.height > PNG_EXPORT_MAX_DIMENSION || dimensions.width * dimensions.height > PNG_EXPORT_MAX_PIXELS) {
     throw new Error(`This paper would create a ${dimensions.width.toLocaleString()} × ${dimensions.height.toLocaleString()} PNG. Reduce the paper size before exporting at ${PNG_EXPORT_DPI} DPI.`);
   }
@@ -103,9 +105,9 @@ function renderPngCanvas(state: ProjectState, outputGeometry: PlotGeometry) {
   const paperColour = state.canvas.paperColour ?? 'white';
   context.fillStyle = PAPER_COLOURS[paperColour];
   context.fillRect(0, 0, output.width, output.height);
-  context.setTransform(output.width / state.canvas.widthMm, 0, 0, output.height / state.canvas.heightMm, 0, 0);
+  context.setTransform(output.width / widthMm, 0, 0, output.height / heightMm, 0, 0);
   context.beginPath();
-  context.rect(0, 0, state.canvas.widthMm, state.canvas.heightMm);
+  context.rect(0, 0, widthMm, heightMm);
   context.clip();
   context.lineCap = 'round';
   context.lineJoin = 'round';
@@ -119,7 +121,8 @@ function renderPngCanvas(state: ProjectState, outputGeometry: PlotGeometry) {
     context.globalAlpha = 1;
     context.strokeStyle = pen.color;
     context.lineWidth = Math.max(0.01, pen.widthMm);
-    drawPlotPath(context, plotPath, paperColour);
+    const placed = card ? { ...plotPath, points: plotPath.points.map(card.place) } : plotPath;
+    drawPlotPath(context, placed, paperColour);
   }
   return output;
 }
@@ -433,6 +436,10 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       {state.algorithmId === 'raster.colour-separation' && <Panel title="Colours & pieces" open><ColourSeparationPanel state={state} updateState={updateState} selected={selectedRegion} setSelected={setSelectedRegion} engraving={project.mode === 'engraving'} /></Panel>}
       {(project.mode === 'svg' || isMap || project.mode === 'linocut') && <Panel title="Layers & treatments" open><VectorLayerEditor state={state} updateState={updateState} /></Panel>}
       <Panel title="Paper & safe area">
+        {state.canvas.preset === 'A5' && <>
+          <label className="check-field"><input type="checkbox" checked={state.canvas.greetingCard ?? false} onChange={event => updateState({ canvas: { ...state.canvas, greetingCard: event.target.checked } })} /> Greeting card mode</label>
+          {state.canvas.greetingCard && <p className="panel-copy">Edit the A5 front here. PNG and G-code place it on the lower half of A4. Fold across the middle of the sheet.{state.canvas.heightMm > state.canvas.widthMm ? ' Portrait artwork turns 90° clockwise to fit.' : ''}</p>}
+        </>}
         <div className="field-row"><label>Width (mm)<NumberInput min="20" value={state.canvas.widthMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, preset: 'custom', widthMm: nextValue } })} /></label><label>Height (mm)<NumberInput min="20" value={state.canvas.heightMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, preset: 'custom', heightMm: nextValue } })} /></label></div>
         <label>Paper colour<select value={state.canvas.paperColour ?? 'white'} onChange={(event) => updateState({ canvas: { ...state.canvas, paperColour: event.target.value as PaperColour } })}><option value="white">White</option><option value="black">Black</option><option value="grey">Grey</option><option value="blue">Blue</option><option value="navy">Navy</option></select></label>
         <label>Safe margin (mm)<NumberInput min="0" value={state.canvas.marginMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, marginMm: nextValue } })} /></label>
@@ -892,6 +899,8 @@ function GCodeDrawer({ outputGeometry, projectName, state, updateState, onOpenCo
     BORDER_LAYER_ID,
   ];
   const visibleLayerKey = visibleLayerIds.join(',');
+  const card = greetingCardLayout(state.canvas);
+  const sheet = card ?? state.canvas;
   const visiblePathCount = outputGeometry.paths.reduce((count, path) => count + (visibleLayerIds.includes(path.layerId) ? 1 : 0), 0);
   const hasBlade = state.passes.some((pass) => pass.enabled && state.pens.find((pen) => pen.id === pass.penId)?.mediaType === 'blade');
 
@@ -926,9 +935,9 @@ function GCodeDrawer({ outputGeometry, projectName, state, updateState, onOpenCo
       worker.terminate();
       if (workerRef.current === worker) workerRef.current = null;
     };
-    worker.postMessage({ jobId, projectName, geometry: outputGeometry, passes: state.passes, pens: state.pens, settings: state.gcode, page: { widthMm: state.canvas.widthMm, heightMm: state.canvas.heightMm }, split, visibleLayerIds });
+    worker.postMessage({ jobId, projectName, geometry: outputGeometry, passes: state.passes, pens: state.pens, settings: state.gcode, page: state.canvas, split, visibleLayerIds });
     return () => { jobRef.current += 1; worker.terminate(); if (workerRef.current === worker) workerRef.current = null; };
-  }, [projectName, outputGeometry, state.passes, state.pens, state.gcode, state.canvas.widthMm, state.canvas.heightMm, split, visibleLayerKey, retry]);
+  }, [projectName, outputGeometry, state.passes, state.pens, state.gcode, state.canvas, split, visibleLayerKey, retry]);
 
   const cancel = () => {
     jobRef.current += 1;
@@ -969,12 +978,12 @@ function GCodeDrawer({ outputGeometry, projectName, state, updateState, onOpenCo
       <label>Coordinate origin<select value={state.gcode.origin} onChange={(event) => updateState({ gcode: { ...state.gcode, origin: event.target.value as 'top-left' | 'bottom-left' } })}><option value="bottom-left">Bottom-left</option><option value="top-left">Top-left</option></select></label>
       <label className="check-field"><input type="checkbox" checked={state.gcode.flipHorizontal ?? false} onChange={(event) => updateState({ gcode: { ...state.gcode, flipHorizontal: event.target.checked } })} /> Flip horizontally</label>
       <label className="check-field"><input type="checkbox" checked={state.gcode.flipVertical ?? false} onChange={(event) => updateState({ gcode: { ...state.gcode, flipVertical: event.target.checked } })} /> Flip vertically</label>
-      <label>Artwork rotation<select value={state.gcode.rotation ?? 0} onChange={event => updateState({ gcode: { ...state.gcode, rotation: Number(event.target.value) as 0 | 90 | 270 } })}>
+      <label>{card ? 'Sheet rotation' : 'Artwork rotation'}<select value={state.gcode.rotation ?? 0} onChange={event => updateState({ gcode: { ...state.gcode, rotation: Number(event.target.value) as 0 | 90 | 270 } })}>
         <option value={0}>None</option>
         <option value={90}>90° clockwise</option>
         <option value={270}>90° counterclockwise</option>
       </select></label>
-      {!!state.gcode.rotation && <small>Rotated page size {state.canvas.heightMm} × {state.canvas.widthMm} mm</small>}
+      {(card || !!state.gcode.rotation) && <small>Output sheet {state.gcode.rotation ? sheet.heightMm : sheet.widthMm} × {state.gcode.rotation ? sheet.widthMm : sheet.heightMm} mm</small>}
       <label className="check-field"><input type="checkbox" checked={state.gcode.deoverlap ?? false} onChange={event => updateState({ gcode: { ...state.gcode, deoverlap: event.target.checked } })} /> Remove overlaps within each pen pass</label>
       {state.gcode.deoverlap && <label>Overlap tolerance (mm)
         <NumberInput min="0.01" max="2" step="0.01" value={state.gcode.deoverlapToleranceMm ?? 0.1}

@@ -71,6 +71,7 @@ export interface CanvasSettings {
   widthMm: number;
   heightMm: number;
   marginMm: number;
+  greetingCard?: boolean;
   /** Optional so projects saved before paper colours were introduced remain compatible. */
   paperColour?: PaperColour;
 }
