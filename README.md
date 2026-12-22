@@ -47,6 +47,20 @@ Plotbox is a local-first browser application for turning generated artwork, rast
 - Choose **Coastal town** or **Lakeside city** in the isometric scene generator for connected water regions and matching shores; roads stop at the waterfront. Water extent and automatic boats/marine life are adjustable.
 - Use **Edit tiles** above the canvas to drag tiles between grid cells, swap occupied cells, or choose a tile from the placement menu and click to place/replace it. Select a tile to duplicate, delete or rotate ground tiles. Arrow keys move a selection; R rotates; Delete removes; Ctrl/Cmd+Z undoes (Shift redoes). Alt-drag pans and the wheel zooms. Manual layouts autosave with the project and are used for the plot preview and G-code. **Return to generated layout** reapplies the generator; **Reload glyphs** updates the artwork while retaining tile positions.
 
+## Hand-drawn pen strokes
+
+Open **Post processing** and enable **Hand-drawn pen strokes**. The project saves the controls and seed separately from the source geometry. Toggle the effect to compare, or use **Try next seed** for a different drawing with the same amounts.
+
+| Starting point | Straight-line bow | Drift | Tremor | Spacing |
+| --- | ---: | ---: | ---: | ---: |
+| Dense hatching | 0.05 mm | 0.02 mm | 0 mm | 8 mm |
+| Architectural outlines | 0.15 mm | 0.08 mm | 0 mm | 12 mm |
+| Loose sketch | 0.35 mm | 0.15 mm | 0.05 mm | 18 mm |
+
+Bow bends nearly straight runs while keeping corners fixed. Drift adds a slow sideways motion along the stroke. Tremor adds finer texture and can increase file size. The effects add together, so keep their combined movement small compared with the gap between adjacent lines. The preview, PNG and plot share these pen paths. Titles, annotations and borders retain their original shapes.
+
+**Z lift variation** applies to all pen strokes in G-code only, including frames and lettering. It starts at zero by default. Try 0.05 mm on scrap with a compliant pen holder and check that the tip stays in contact. The motion eases from drawing Z toward pen-up by at most the selected amount or half the calibrated travel, whichever is smaller. Spacing also controls how quickly pressure changes. Brush pressure, blade and rotary passes keep their existing behaviour.
+
 ## Map provider configuration
 
 Map imports are initiated only when the user submits a place search or chooses a result. Search responses, Overpass extracts and requested elevation tiles are cached in SQLite. Plotbox identifies its requests, limits public Nominatim traffic to one request per second, bounds imports to 1,000 km²/60 km across, and displays attribution for the selected sources. Regions up to 25 km² retain full OSM detail; larger requests omit buildings, paths and minor roads, with overview-scale requests retaining major roads, railways, water, waterways and administrative boundaries. Terrain contours are generated locally from keyless [Mapzen Terrain Tiles on AWS Open Data](https://registry.opendata.aws/terrain-tiles/); the source is a global bare-earth elevation mosaic whose resolution varies by location.

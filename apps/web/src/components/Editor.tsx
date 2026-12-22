@@ -1,10 +1,10 @@
 import { NumberInput } from './NumberInput';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Cable, ChevronDown, ChevronUp, Download, FileImage, ImageDown, LocateFixed, Maximize2, Play, Plus, RefreshCw, Save, Terminal, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { BLADE_ANGLE_STEPS, isometricLayers, DEFAULT_BORDER, DEFAULT_PREPROCESS, DEFAULT_RASTER_PLACEMENT, DEFAULT_TURTLE_PLACEMENT, PAPER_COLOURS, type BorderPattern, type PaperColour, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
+import { BLADE_ANGLE_STEPS, isometricLayers, DEFAULT_BORDER, DEFAULT_HAND_DRAWN, DEFAULT_PREPROCESS, DEFAULT_RASTER_PLACEMENT, DEFAULT_TURTLE_PLACEMENT, PAPER_COLOURS, type BorderPattern, type PaperColour, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
 import { ALGORITHMS, algorithmDefaults, generateMapAnnotations, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
 import type { GCodeDocument } from '@plotter/gcode';
-import { applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
+import { handDrawnGeometry, applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
 import { RenderProgress } from './RenderProgress';
 import { api } from '../api';
 import { glyphSvgToPaths } from '../vectorSources';
@@ -87,7 +87,7 @@ function drawPlotPath(context: CanvasRenderingContext2D, plotPath: PlotPath, pap
   }
 }
 
-function renderPngCanvas(state: ProjectState) {
+function renderPngCanvas(state: ProjectState, outputGeometry: PlotGeometry) {
   const dimensions = pngDimensions(state.canvas.widthMm, state.canvas.heightMm);
   if (dimensions.width > PNG_EXPORT_MAX_DIMENSION || dimensions.height > PNG_EXPORT_MAX_DIMENSION || dimensions.width * dimensions.height > PNG_EXPORT_MAX_PIXELS) {
     throw new Error(`This paper would create a ${dimensions.width.toLocaleString()} × ${dimensions.height.toLocaleString()} PNG. Reduce the paper size before exporting at ${PNG_EXPORT_DPI} DPI.`);
@@ -109,7 +109,6 @@ function renderPngCanvas(state: ProjectState) {
   context.lineCap = 'round';
   context.lineJoin = 'round';
 
-  const outputGeometry = applyPlotBorder(state.geometry, state.canvas, state.border);
   for (const plotPath of outputGeometry.paths) {
     if (!isPlotPathVisible(plotPath, state) || plotPath.points.length < 2) continue;
     const plotPass = state.passes.find((pass) => pass.id === plotPath.passId);
@@ -129,8 +128,8 @@ function safePngName(projectName: string) {
   return `${stem || 'plot'}-${PNG_EXPORT_DPI}dpi.png`;
 }
 
-function exportPng(projectName: string, state: ProjectState) {
-  const output = renderPngCanvas(state);
+function exportPng(projectName: string, state: ProjectState, geometry: PlotGeometry) {
+  const output = renderPngCanvas(state, geometry);
   return new Promise<void>((resolve, reject) => output.toBlob((blob) => {
     if (!blob) { reject(new Error('The browser could not encode the PNG.')); return; }
     const url = URL.createObjectURL(blob);
@@ -249,7 +248,14 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   const projectMode = project?.mode;
   const isMap = projectMode === 'map' || projectMode === 'drawland';
   const renderSignature = useMemo(() => JSON.stringify({ projectId, algorithmId, settingsKey, preprocessKey, placementKey, turtlePlacementKey, sourceImage, canvasKey, passIds, mosaicPenPassesKey, layersKey, annotationsKey, mapTitleKey, isometricKey, projectMode, redrawNonce, colourKey, colourPensKey }), [projectId, algorithmId, settingsKey, preprocessKey, placementKey, turtlePlacementKey, sourceImage, canvasKey, passIds, mosaicPenPassesKey, layersKey, annotationsKey, mapTitleKey, isometricKey, projectMode, redrawNonce, colourKey, colourPensKey]);
-  const outputGeometry = useMemo(() => project ? applyPlotBorder(project.state.geometry, project.state.canvas, project.state.border) : undefined, [project?.state.geometry, project?.state.canvas.widthMm, project?.state.canvas.heightMm, project?.state.border]);
+  const outputGeometry = useMemo(() => {
+    if (!project) return undefined;
+    const { geometry, canvas, border, passes, pens, gcode } = project.state;
+    const penPasses = new Set(passes.filter(pass => (pens.find(pen => pen.id === pass.penId)?.mediaType ?? 'pen') === 'pen').map(pass => pass.id));
+    const artwork = project.mode === 'linocut' || project.mode === 'engraving' ? geometry
+      : handDrawnGeometry(geometry, canvas, gcode.handDrawn, penPasses);
+    return applyPlotBorder(artwork, canvas, border);
+  }, [projectMode, project?.state.geometry, canvasKey, project?.state.border, project?.state.gcode.handDrawn, project?.state.passes, project?.state.pens]);
   const drawingLength = useMemo(() => outputGeometry?.paths.reduce((total, item) => total + pathLength(item), 0) ?? 0, [outputGeometry]);
   const latestRenderSignature = useRef(renderSignature);
 
@@ -338,7 +344,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     setPngExporting(true);
     try {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await exportPng(project.name, state);
+      await exportPng(project.name, state, outputGeometry!);
     } catch (error) {
       setRender({ active: false, value: 0, message: '', error: error instanceof Error ? error.message : 'PNG export failed.' });
     } finally {
@@ -432,7 +438,9 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       <Panel title={project.mode === 'linocut' ? 'Tools & cutting passes' : project.mode === 'engraving' ? 'Rotary tool & passes' : 'Pens & passes'}>
         <PenPassEditor state={state} updateState={updateState} cutting={project.mode === 'linocut'} engraving={project.mode === 'engraving'} onCapturePaintWell={(penId, passName) => { setPaintCapture({ penId, passName }); setControlOpen(true); }} />
       </Panel>
-      <Panel title="Post processing"><p className="panel-copy">{project.mode === 'linocut' ? 'Geometry is clipped to the safe area. Straight-blade output is split into indexed direction groups, lifted between groups, and never joined across gaps.' : project.mode === 'engraving' ? 'Paths are clipped to the tile safe area, lifted to clearance Z between cuts, and ordered to reduce travel. Export separate files for each enamel colour if you want to inspect or machine them independently.' : 'Geometry is clipped to the safe area. G-code output uses nearest-neighbour path ordering and automatically chooses the shorter path direction.'}</p></Panel>
+      <Panel title="Post processing">
+        {project.mode !== 'linocut' && project.mode !== 'engraving' && <HandDrawnPanel state={state} updateState={updateState} />}
+        <p className="panel-copy">{project.mode === 'linocut' ? 'Geometry is clipped to the safe area. Straight-blade output is split into indexed direction groups, lifted between groups, and never joined across gaps.' : project.mode === 'engraving' ? 'Paths are clipped to the tile safe area, lifted to clearance Z between cuts, and ordered to reduce travel. Export separate files for each enamel colour if you want to inspect or machine them independently.' : 'Geometry is clipped to the safe area. G-code output uses nearest-neighbour path ordering and automatically chooses the shorter path direction.'}</p></Panel>
     </aside>
     <section className="workspace">
       <CanvasPreview state={state} geometry={outputGeometry!} updateState={updateState} selectedRegion={state.algorithmId === 'raster.colour-separation' && state.geometry.colourSeparation?.regions.some(r => r.id === selectedRegion) ? selectedRegion : undefined} />
@@ -441,7 +449,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         <span>{render.error ?? render.message}</span><span>{(outputGeometry?.paths.length ?? state.geometry.paths.length).toLocaleString()} paths · {(drawingLength / 1000).toFixed(1)} m drawing</span>
       </div>
     </section>
-    {gcodeOpen && <GCodeDrawer projectName={project.name} state={state} updateState={updateState} onOpenControl={() => { setPaintCapture(undefined); setControlOpen(true); }} onClose={() => setGcodeOpen(false)} />}
+    {gcodeOpen && <GCodeDrawer outputGeometry={outputGeometry!} projectName={project.name} state={state} updateState={updateState} onOpenControl={() => { setPaintCapture(undefined); setControlOpen(true); }} onClose={() => setGcodeOpen(false)} />}
     {controlOpen && <FluidNCControlDialog capture={paintCapture ? { label: `${paintCapture.passName} paint well`, onCapture: (position: FluidNCPosition) => { updateState((current) => ({ ...current, pens: current.pens.map((pen) => pen.id === paintCapture.penId ? { ...pen, paintWellX: position.x, paintWellY: position.y } : pen) })); setPaintCapture(undefined); setControlOpen(false); } } : undefined} onClose={() => { setPaintCapture(undefined); setControlOpen(false); }} />}
   </div>;
 }
@@ -452,6 +460,26 @@ function Panel({ title, open = false, children }: { title: string; open?: boolea
 
 function RangeField({ label, value, min, max, step = 1, unit, onChange, numberOnly }: { label: string; value: number; min: number; max: number; step?: number; unit?: string; onChange: (value: number) => void; numberOnly?: boolean }) {
   return <label className="range-field"><span><span>{label}</span><output>{value}{unit ?? ''}</output></span>{!numberOnly && <input type="range" min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />}<NumberInput className={numberOnly ? '' : 'sr-only'} min={min} max={max} step={step} value={value} onValueChange={nextValue => onChange(nextValue)} /></label>;
+}
+
+function HandDrawnPanel({ state, updateState }: { state: ProjectState; updateState: (update: Partial<ProjectState>) => void }) {
+  const style = { ...DEFAULT_HAND_DRAWN, ...state.gcode.handDrawn };
+  const change = (patch: Partial<typeof style>) => updateState({ gcode: { ...state.gcode, handDrawn: { ...style, ...patch } } });
+  return <>
+    <label className="check-field"><input type="checkbox" checked={style.enabled} onChange={event => change({ enabled: event.target.checked })} /> Hand-drawn pen strokes</label>
+    {style.enabled && <>
+      <p className="panel-copy">Bow straight lines, add slow drift or mix in a fine tremor. Larger spacing gives longer, smoother variations. Set any amount to zero to remove it.</p>
+      <RangeField label="Straight-line bow" value={style.bowMm} min={0} max={1} step={0.01} unit=" mm" onChange={bowMm => change({ bowMm })} />
+      <RangeField label="Drift" value={style.driftMm} min={0} max={1} step={0.01} unit=" mm" onChange={driftMm => change({ driftMm })} />
+      <RangeField label="Tremor" value={style.tremorMm} min={0} max={0.3} step={0.01} unit=" mm" onChange={tremorMm => change({ tremorMm })} />
+      <RangeField label="Variation spacing" value={style.scaleMm} min={3} max={60} unit=" mm" onChange={scaleMm => change({ scaleMm })} />
+      <RangeField label="Z lift variation" value={style.liftMm} min={0} max={0.5} step={0.01} unit=" mm" onChange={liftMm => change({ liftMm })} />
+      <p className="panel-copy">Z affects pen G-code only. It eases pressure toward pen-up. Try 0.05 mm on scrap first. Too much lift can break the line.</p>
+      <RangeField label="Seed" value={style.seed} min={1} max={9999} numberOnly onChange={seed => change({ seed })} />
+      <button type="button" onClick={() => change({ seed: style.seed % 9999 + 1 })}>Try next seed</button>
+      <button type="button" onClick={() => change({ ...DEFAULT_HAND_DRAWN, enabled: true })}>Reset variations</button>
+    </>}
+  </>;
 }
 
 function BorderPanel({ state, updateState }: { state: ProjectState; updateState: (update: Partial<ProjectState>) => void }) {
@@ -473,13 +501,15 @@ function BorderPanel({ state, updateState }: { state: ProjectState; updateState:
       <option value="text">Wrapped text</option>
       <option value="waves">Waves</option>
       <option value="dotted">Dotted</option>
+      <option value="stamp">Postage stamp</option>
       <option value="scallops">Curved scallops</option>
     </select></label>
+    {border.enabled && border.pattern === 'stamp' && <p className="panel-copy">Round notches face inward. The radius shrinks where needed to keep flat tabs between notches and fit the whitespace band.</p>}
     {border.enabled && border.pattern === 'text' && <label>Repeating text<input value={border.text ?? ''} onChange={event => change({ text: event.target.value })} /></label>}
     <RangeField label="Inset from paper edge" unit=" mm" value={border.insetMm} min={0} max={maximumInset} step={1} onChange={(value) => change({ insetMm: value })} />
     {border.whitespace && <RangeField label="Whitespace width" unit=" mm" value={border.whitespaceWidthMm} min={1} max={Math.max(1, Math.min(40, maximumInset))} step={1} onChange={(value) => change({ whitespaceWidthMm: value })} />}
-    {border.enabled && border.pattern !== 'straight' && <RangeField label={border.pattern === 'dotted' ? 'Dot diameter' : border.pattern === 'text' ? 'Letter height' : border.pattern === 'double' ? 'Line gap' : border.pattern === 'scale' ? 'Band width' : 'Curve depth'} unit=" mm" value={border.amplitudeMm} min={0.5} max={10} step={0.5} onChange={(value) => change({ amplitudeMm: value })} />}
-    {border.enabled && border.pattern !== 'straight' && border.pattern !== 'double' && border.pattern !== 'text' && <RangeField label={border.pattern === 'dotted' ? 'Dot spacing' : 'Pattern spacing'} unit=" mm" value={border.spacingMm} min={2} max={30} step={1} onChange={(value) => change({ spacingMm: value })} />}
+    {border.enabled && border.pattern !== 'straight' && <RangeField label={border.pattern === 'stamp' ? 'Perforation radius' : border.pattern === 'dotted' ? 'Dot diameter' : border.pattern === 'text' ? 'Letter height' : border.pattern === 'double' ? 'Line gap' : border.pattern === 'scale' ? 'Band width' : 'Curve depth'} unit=" mm" value={border.amplitudeMm} min={0.5} max={10} step={0.5} onChange={(value) => change({ amplitudeMm: value })} />}
+    {border.enabled && border.pattern !== 'straight' && border.pattern !== 'double' && border.pattern !== 'text' && <RangeField label={border.pattern === 'stamp' ? 'Perforation spacing' : border.pattern === 'dotted' ? 'Dot spacing' : 'Pattern spacing'} unit=" mm" value={border.spacingMm} min={2} max={30} step={1} onChange={(value) => change({ spacingMm: value })} />}
     {border.enabled && border.pattern === 'text' && <RangeField label="Letter spacing" unit=" mm" value={border.letterSpacingMm ?? 0.8} min={0} max={5} step={0.1} onChange={letterSpacingMm => change({ letterSpacingMm })} />}
     {border.enabled && <label>Plot with pass<select value={border.passId} onChange={(event) => change({ passId: event.target.value })}>{state.passes.map((pass) => <option key={pass.id} value={pass.id}>{pass.name}</option>)}</select></label>}
     {(border.enabled || border.whitespace) && <button className="button quiet full" onClick={() => updateState({ border: { ...DEFAULT_BORDER, passId: state.passes[0]?.id ?? DEFAULT_BORDER.passId } })}><RefreshCw size={15} /> Reset border</button>}
@@ -775,7 +805,7 @@ function CanvasPreview({ state, geometry, updateState, selectedRegion }: { state
   </div>;
 }
 
-function GCodeDrawer({ projectName, state, updateState, onOpenControl, onClose }: { projectName: string; state: ProjectState; updateState: (update: Partial<ProjectState>) => void; onOpenControl: () => void; onClose: () => void }) {
+function GCodeDrawer({ outputGeometry, projectName, state, updateState, onOpenControl, onClose }: { outputGeometry: PlotGeometry; projectName: string; state: ProjectState; updateState: (update: Partial<ProjectState>) => void; onOpenControl: () => void; onClose: () => void }) {
   const [split, setSplit] = useState(false);
   const [consoleOpen, setConsoleOpen] = useState(true);
   const [documents, setDocuments] = useState<GCodeDocument[]>([]);
@@ -784,7 +814,6 @@ function GCodeDrawer({ projectName, state, updateState, onOpenControl, onClose }
   const [remoteFiles, setRemoteFiles] = useState<Record<string, { path?: string; action?: 'uploading' | 'running'; message?: string; error?: boolean }>>({});
   const workerRef = useRef<Worker | null>(null);
   const jobRef = useRef(0);
-  const outputGeometry = useMemo(() => applyPlotBorder(state.geometry, state.canvas, state.border), [state.geometry, state.canvas, state.border]);
   const visibleLayerIds = [
     ...state.layers.filter((layer) => layer.visible).map((layer) => layer.id),
     ...(state.mapAnnotations ?? []).filter((annotation) => annotation.visible).map((annotation) => `annotation:${annotation.id}`),

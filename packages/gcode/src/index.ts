@@ -1,5 +1,5 @@
 import { BLADE_ANGLE_STEPS, type CanvasSettings, type GCodeSettings, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type Point } from '@plotter/core';
-import { optimisePathOrder } from '@plotter/geometry';
+import { optimisePathOrder, pathLength, strokeNoise, strokeSeed } from '@plotter/geometry';
 
 export interface GCodeDocument { filename: string; passId?: string; content: string }
 export type GCodeProgress = (value: number, message: string) => void;
@@ -282,6 +282,34 @@ function straightBladePassGCode(pass: PlotPass, blade: PenProfile, geometry: Plo
   return lines;
 }
 
+// Run after de-overlap, reversal and joining so pressure follows the actual pen stroke.
+function writeLightenedStroke(lines: string[], path: PlotPath, pen: PenProfile, settings: GCodeSettings, pageHeight: number) {
+  const style = settings.handDrawn;
+  if (!style?.enabled || !(style.liftMm > 0) || (pen.mediaType ?? 'pen') !== 'pen') return false;
+  const lift = Math.min(0.5, style.liftMm, Math.abs(pen.zUp - pen.zDown) / 2) * Math.sign(pen.zUp - pen.zDown);
+  if (!lift || !Number.isFinite(style.scaleMm)) return false;
+  const scale = Math.max(3, Math.min(60, style.scaleMm));
+  const seed = strokeSeed(path, style.seed) ^ 0x2abb;
+  const points = path.closed ? [...path.points, path.points[0]!] : path.points;
+  const total = pathLength({ ...path, points });
+  let distance = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!, b = points[i]!;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const count = Math.max(1, Math.min(4096, Math.ceil(length / Math.min(scale / 4, Math.max(0.75, total / 4)))));
+    for (let j = 1; j <= count; j++) {
+      const t = j / count;
+      const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+      const d = distance + t * length;
+      const fade = Math.max(0, Math.min(1, d / 3, (total - d) / 3));
+      const z = pen.zDown + lift * fade * (1 + strokeNoise(seed, d / scale)) / 2;
+      lines.push(`G1 X${n(x)} Y${n(settings.origin === 'bottom-left' ? pageHeight - y : y)} Z${n(z)} F${n(pen.xyFeed)}`);
+    }
+    distance += length;
+  }
+  return true;
+}
+
 function passGCode(pass: PlotPass, pen: PenProfile, geometry: PlotGeometry, settings: GCodeSettings, pageHeight: number, completedBefore: number, totalPaths: number, onProgress?: GCodeProgress): string[] {
   if (pen.mediaType === 'blade') return straightBladePassGCode(pass, pen, geometry, settings, pageHeight, completedBefore, totalPaths, onProgress);
   const lines: string[] = [];
@@ -320,12 +348,14 @@ function passGCode(pass: PlotPass, pen: PenProfile, geometry: PlotGeometry, sett
     const y = settings.origin === 'bottom-left' ? pageHeight - first.y : first.y;
     lines.push(`G0 X${n(first.x)} Y${n(y)} F${n(settings.travelFeed)}`);
     lines.push(`G1 Z${n(isPaint ? paintZ(pen, first) : pen.zDown)} F${n(zDownFeed)}`);
-    for (const point of path.points.slice(1)) {
-      const pointY = settings.origin === 'bottom-left' ? pageHeight - point.y : point.y;
-      const z = isPaint && pen.paintUsePressure !== false && point.pressure !== undefined ? ` Z${n(paintZ(pen, point))}` : '';
-      lines.push(`G1 X${n(point.x)} Y${n(pointY)}${z} F${n(pen.xyFeed)}`);
+    if (!writeLightenedStroke(lines, path, pen, settings, pageHeight)) {
+      for (const point of path.points.slice(1)) {
+        const pointY = settings.origin === 'bottom-left' ? pageHeight - point.y : point.y;
+        const z = isPaint && pen.paintUsePressure !== false && point.pressure !== undefined ? ` Z${n(paintZ(pen, point))}` : '';
+        lines.push(`G1 X${n(point.x)} Y${n(pointY)}${z} F${n(pen.xyFeed)}`);
+      }
+      if (path.closed) lines.push(`G1 X${n(first.x)} Y${n(y)} F${n(pen.xyFeed)}`);
     }
-    if (path.closed) lines.push(`G1 X${n(first.x)} Y${n(y)} F${n(pen.xyFeed)}`);
     lines.push(`G0 Z${n(pen.zUp)} F${n(zUpFeed)}`);
     if (onProgress && (pathIndex % 512 === 0 || pathIndex === scheduled.length - 1)) {
       const passProgress = (pathIndex + 1) / Math.max(1, scheduled.length);

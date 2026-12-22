@@ -113,6 +113,26 @@ function decorativeBorder(rect: Rect, settings: BorderSettings): PlotPath[] {
     { length: width, point: (x: number, y: number) => ({ x: right - x, y: bottom - y }) },
     { length: height, point: (x: number, y: number) => ({ x: left + y, y: bottom - x }) },
   ];
+  if (settings.pattern === 'stamp') {
+    const outline: Point[] = [];
+    // Fit whole perforations per edge. Leave flat bridges and square corner tabs.
+    const radius = Math.min(depth, spacing * 0.4, settings.whitespace ? settings.whitespaceWidthMm / 2 : Infinity);
+    const segments = 2 * Math.max(5, Math.ceil(Math.PI * radius / 0.8));
+    for (const { length, point } of edges) {
+      outline.push(point(0, 0));
+      const count = Math.max(1, Math.floor((length - 2 * radius) / spacing));
+      const pitch = (length - 2 * radius) / count;
+      for (let i = 0; i < count; i++) {
+        const centre = radius + (i + 0.5) * pitch;
+        for (let j = 0; j <= segments; j++) {
+          const angle = Math.PI * j / segments;
+          outline.push(point(centre - radius * Math.cos(angle), radius * Math.sin(angle)));
+        }
+      }
+    }
+    add(outline, true);
+    return paths;
+  }
   const phrase = [...((settings.text ?? 'PLOTBOX').trim().toUpperCase() + '   ')];
   let character = 0;
   for (const { length, point } of edges) {

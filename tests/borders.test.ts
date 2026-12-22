@@ -35,6 +35,24 @@ describe('plot borders', () => {
     }
   });
 
+  it('fits inward stamp perforations on all four sides in one closed stroke', () => {
+    const settings = { ...DEFAULT_BORDER, enabled: true, pattern: 'stamp' as const, insetMm: 0, passId: 'stamp-pen' };
+    const stamp = applyPlotBorder({ ...geometry, paths: [] }, canvas, settings).paths;
+    expect(stamp).toHaveLength(1);
+    expect(stamp[0]).toMatchObject({ closed: true, preserveGaps: true, passId: 'stamp-pen' });
+    const points = stamp[0]!.points;
+    expect(points).toEqual(expect.arrayContaining([{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 80 }, { x: 0, y: 80 }]));
+    expect(points.filter(p => p.y === 2)).toHaveLength(12);
+    expect(points.filter(p => p.y === 78)).toHaveLength(12);
+    expect(points.filter(p => p.x === 2)).toHaveLength(9);
+    expect(points.filter(p => p.x === 98)).toHaveLength(9);
+    const narrow = applyPlotBorder(geometry, canvas, { ...settings, whitespace: true, whitespaceWidthMm: 2, amplitudeMm: 10 });
+    expect(narrow.paths.at(-1)!.points.every(({ x, y }) => {
+      const edge = Math.min(x, y, 100 - x, 80 - y);
+      return edge >= 1 && edge <= 2;
+    })).toBe(true);
+  });
+
   it('creates selectable plotted patterns on the requested pass', () => {
     const waves = applyPlotBorder({ ...geometry, paths: [] }, canvas, { ...DEFAULT_BORDER, enabled: true, pattern: 'waves', passId: 'pass-2' });
     expect(waves.paths).toHaveLength(1);

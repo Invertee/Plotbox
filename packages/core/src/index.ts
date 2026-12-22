@@ -2,7 +2,7 @@ export type ProjectMode = 'generative' | 'raster' | 'svg' | 'map' | 'drawland' |
 export type Orientation = 'portrait' | 'landscape';
 export type PaperPreset = 'A5' | 'A4' | 'A3' | 'A2' | 'custom';
 export type PaperColour = 'white' | 'black' | 'grey' | 'blue' | 'navy';
-export type BorderPattern = 'straight' | 'waves' | 'dotted' | 'scallops' | 'double' | 'scale' | 'sketch' | 'loops' | 'signature' | 'text' | 'braid';
+export type BorderPattern = 'straight' | 'waves' | 'dotted' | 'scallops' | 'stamp' | 'double' | 'scale' | 'sketch' | 'loops' | 'signature' | 'text' | 'braid';
 
 export const BLADE_ANGLE_STEPS = [5, 10, 15, 20, 30, 45, 60, 90] as const;
 
@@ -417,7 +417,23 @@ export const DEFAULT_TURTLE_PLACEMENT: TurtlePlacementSettings = {
   offsetYmm: 0,
 };
 
+export interface HandDrawnSettings {
+  enabled: boolean;
+  bowMm: number;
+  driftMm: number;
+  tremorMm: number;
+  scaleMm: number;
+  liftMm: number;
+  seed: number;
+}
+
+export const DEFAULT_HAND_DRAWN: HandDrawnSettings = {
+  enabled: false, bowMm: 0.15, driftMm: 0.08, tremorMm: 0,
+  scaleMm: 12, liftMm: 0, seed: 1,
+};
+
 export interface GCodeSettings {
+  handDrawn?: HandDrawnSettings;
   origin: 'top-left' | 'bottom-left';
   flipHorizontal?: boolean;
   flipVertical?: boolean;
