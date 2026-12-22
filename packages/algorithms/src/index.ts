@@ -1,4 +1,7 @@
 import { hatchSourcePath } from './vectorHatching';
+import { tileRandom } from './tileRandom';
+import { FACE_GENERATOR, generateFaces } from './faces';
+export { FACE_GENERATOR, FACE_PIECES, generateFaces, faceLayout, facePiecePreview, faceTiles, faceEdits, type FaceTile, type FaceEdit } from './faces';
 import { INSECT, generateInsect } from './insects';
 export { INSECT, generateInsect } from './insects';
 export { PALETTES as insectPalettes, newSpecimenName } from './vendor/insectdraw.js';
@@ -49,6 +52,7 @@ export interface AlgorithmDefinition {
 export const ALGORITHMS: AlgorithmDefinition[] = [
   TEXT_DESIGN,
   INSECT,
+  FACE_GENERATOR,
   ISOMETRIC_MAZE,
   LINEAR_BLOCKS,
   { id: 'raster.straight-lines', name: 'Straight line sketch', group: 'raster', worker: true, controls: [
@@ -802,13 +806,6 @@ function arc(cx: number, cy: number, radius: number, from: number, to: number, s
   });
 }
 
-function truchetRandom(seed: number, column: number, row: number, salt: number): number {
-  let value = (Math.trunc(seed) ^ Math.imul(column + 1, 0x9e3779b1) ^ Math.imul(row + 1, 0x85ebca6b) ^ Math.imul(salt + 1, 0xc2b2ae35)) | 0;
-  value = Math.imul(value ^ (value >>> 16), 0x7feb352d);
-  value = Math.imul(value ^ (value >>> 15), 0x846ca68b);
-  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
-}
-
 function stippleMarkPaths(point: Point, size: number, style: string): Point[][] {
   const radius = Math.max(0.025, size / 2);
   if (style === 'cross') {
@@ -824,6 +821,7 @@ function stippleMarkPaths(point: Point, size: number, style: string): Point[][] 
 
 export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: Record<string, number | string | boolean>, passIds: string[], onProgress?: (value: number, stage: string) => void): PlotGeometry {
   if (id === INSECT.id) return generateInsect(canvas, settings, passIds);
+  if (id === FACE_GENERATOR.id) return generateFaces(canvas, settings, passIds, onProgress);
   if (id === ISOMETRIC_MAZE.id) return generateIsometricMaze(canvas, settings, passIds);
   const bounds = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
   const primary = passIds[0] ?? 'pass-1';
@@ -889,7 +887,7 @@ export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: 
       const passIndex = colourMode === 'single'
         ? 0
         : colourMode === 'random'
-          ? Math.floor(truchetRandom(seed, i, 0, 9) * colours.length)
+          ? Math.floor(tileRandom(seed, i, 0, 9) * colours.length)
           : i % colours.length;
       const trailPass = colours[passIndex] ?? primary;
       const trails = trailStyle === 'dashes' ? dashPolyline(points, dashLength, dashGap) : [points];
@@ -925,16 +923,16 @@ export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: 
         const mirrorRow = rows - 1 - row;
         const keyColumn = mirrorsX ? Math.min(column, mirrorColumn) : column;
         const keyRow = mirrorsY ? Math.min(row, mirrorRow) : row;
-        if (truchetRandom(seed, keyColumn, keyRow, 0) > density) continue;
-        const randomOrientation = truchetRandom(seed, keyColumn, keyRow, 1) > 0.5;
+        if (tileRandom(seed, keyColumn, keyRow, 0) > density) continue;
+        const randomOrientation = tileRandom(seed, keyColumn, keyRow, 1) > 0.5;
         const regularOrientation = (keyColumn + keyRow) % 2 === 0;
-        const useRandomOrientation = truchetRandom(seed, keyColumn, keyRow, 2) < variation;
+        const useRandomOrientation = tileRandom(seed, keyColumn, keyRow, 2) < variation;
         const reflected = (mirrorsX && column > mirrorColumn) !== (mirrorsY && row > mirrorRow);
         const orientation = (useRandomOrientation ? randomOrientation : regularOrientation) !== reflected;
         const tileIndex = row * columns + column;
         const colourTileIndex = keyRow * columns + keyColumn;
         const swapCurveColours = mirrorsY && row > mirrorRow;
-        const tileColourRandom = truchetRandom(seed, keyColumn, keyRow, 3);
+        const tileColourRandom = tileRandom(seed, keyColumn, keyRow, 3);
         const x = startX + column * size;
         const y = startY + row * size;
         for (let line = 0; line < lineCount; line += 1) {

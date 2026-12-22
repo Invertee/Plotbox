@@ -2,7 +2,7 @@ import { NumberInput } from './NumberInput';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Cable, ChevronDown, ChevronUp, Download, FileImage, ImageDown, LocateFixed, Maximize2, Play, Plus, RefreshCw, Save, Terminal, Trash2, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { BLADE_ANGLE_STEPS, isometricLayers, DEFAULT_BORDER, DEFAULT_HAND_DRAWN, DEFAULT_PREPROCESS, DEFAULT_RASTER_PLACEMENT, DEFAULT_TURTLE_PLACEMENT, PAPER_COLOURS, type BorderPattern, type PaperColour, type PenProfile, type PlotGeometry, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
-import { ALGORITHMS, algorithmDefaults, generateMapAnnotations, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
+import { ALGORITHMS, FACE_GENERATOR, faceTiles, type FaceTile, algorithmDefaults, generateMapAnnotations, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
 import type { GCodeDocument } from '@plotter/gcode';
 import { handDrawnGeometry, applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
 import { RenderProgress } from './RenderProgress';
@@ -19,6 +19,7 @@ import { ReliefPanel } from './ReliefPanel';
 import { IsometricPanel } from './IsometricPanel';
 import { IsometricCanvasEditor } from './IsometricCanvasEditor';
 import { InsectPanel } from './InsectPanel';
+import { FacePanel } from './FacePanel';
 import { ColourSeparationPanel } from './ColourSeparationPanel';
 import { LinearBlocksPanel, LINEAR_LAYOUT_KEYS } from './LinearBlocksPanel';
 import { MosaicPassMenu } from './MosaicPassMenu';
@@ -166,6 +167,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   const [controlOpen, setControlOpen] = useState(false);
   const [paintCapture, setPaintCapture] = useState<{ penId: string; passName: string }>();
   const [selectedRegion, setSelectedRegion] = useState('');
+  const [faceId, setFaceId] = useState<string>();
   const [redrawNonce, setRedrawNonce] = useState(0);
   const renderJob = useRef(0);
   const workerRef = useRef<Worker | null>(null);
@@ -230,6 +232,11 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   }, [project, dirty, markSaved]);
 
   const algorithmId = project?.state.algorithmId;
+  const tiles = useMemo(() => algorithmId === FACE_GENERATOR.id && project
+    ? faceTiles(project.state.canvas, project.state.algorithmSettings) : undefined,
+    [algorithmId, project?.state.canvas, project?.state.algorithmSettings]);
+  const selectedFace = tiles?.find(tile => tile.id === faceId);
+  useEffect(() => { setFaceId(undefined); }, [projectId, algorithmId]);
   const settingsKey = JSON.stringify(project?.state.algorithmSettings ?? {});
   const preprocessKey = JSON.stringify(project?.state.preprocess ?? {});
   const placementKey = JSON.stringify(project?.state.rasterPlacement ?? DEFAULT_RASTER_PLACEMENT);
@@ -418,9 +425,10 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {(state.algorithmId === 'raster.paint-scribble' || state.algorithmId === 'raster.paint-scanlines') && <p className="panel-copy">This paint-aware variant stores image tone as brush pressure. Assign the pass to Paint below and enable variable Z to map highlights and shadows across the configured contact range.</p>}
         {state.algorithmId === 'generative.turtle' && <><p className="panel-copy">Runs standard TurtleToy code with <code>Canvas</code>, <code>new Turtle()</code> and optional <code>walk(i)</code>. <a href="https://turtletoy.net/syntax" target="_blank" rel="noreferrer">TurtleToy API reference</a>.</p><button className="button quiet full" disabled={render.active} onClick={() => setRedrawNonce((value) => value + 1)}><RefreshCw size={15} className={render.active ? 'spin' : undefined} /> Redraw</button><div className="source-placement"><label>Fit TurtleToy canvas<select value={state.turtlePlacement.fit} onChange={(event) => updateState({ turtlePlacement: { ...state.turtlePlacement, fit: event.target.value as ProjectState['turtlePlacement']['fit'] } })}><option value="contain">Contain — preserve scale</option><option value="cover">Cover — crop to fill</option><option value="stretch">Stretch — fill exactly</option></select></label><RangeField label="Canvas scale" unit="%" value={state.turtlePlacement.scalePercent} min={10} max={300} step={5} onChange={(value) => updateState({ turtlePlacement: { ...state.turtlePlacement, scalePercent: value } })} /><div className="field-row compact"><label>Offset X (mm)<NumberInput step="1" value={state.turtlePlacement.offsetXmm} onValueChange={nextValue => updateState({ turtlePlacement: { ...state.turtlePlacement, offsetXmm: nextValue } })} /></label><label>Offset Y (mm)<NumberInput step="1" value={state.turtlePlacement.offsetYmm} onValueChange={nextValue => updateState({ turtlePlacement: { ...state.turtlePlacement, offsetYmm: nextValue } })} /></label></div><button className="button quiet full" onClick={() => updateState({ turtlePlacement: { ...DEFAULT_TURTLE_PLACEMENT } })}>Reset TurtleToy canvas</button></div></>}
         {state.algorithmId === 'raster.linear-blocks' && <LinearBlocksPanel settings={state.algorithmSettings} onChange={changeAlgorithmSettings} canvas={state.canvas} placement={state.rasterPlacement} sourceImage={state.sourceImage} passes={state.passes.filter(pass => !pass.id.startsWith('scribble-colour-pass-'))} />}
-        {definition?.controls.filter(control => (state.algorithmId !== 'raster.linear-blocks' || !LINEAR_LAYOUT_KEYS.has(control.key)) && (!control.key.startsWith('underlay') || Boolean(state.algorithmSettings.colourUnderlay)) && (!control.visibleWhen || (state.algorithmSettings[control.visibleWhen.key] ?? definition.controls.find(item => item.key === control.visibleWhen?.key)?.default) === control.visibleWhen.value)).map((control) => control.type === 'textarea' ? <label key={control.key}>{control.label}<textarea rows={control.rows ?? 10} maxLength={control.maxLength} spellCheck={control.spellCheck ?? false} value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })} /></label> : control.type === 'boolean' ? <label className="check-field" key={control.key}><input type="checkbox" checked={Boolean(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.checked })} /> {control.label}</label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}{control.optionGroups?.map((group) => <optgroup key={group.label} label={group.label}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label> : <RangeField key={control.key} label={control.label} unit={control.unit} value={Number(state.algorithmSettings[control.key] ?? control.default)} min={control.min ?? 0} max={control.max ?? 100} step={control.step} numberOnly={control.type === 'number'} onChange={(value) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: value })} />)}
+        {state.algorithmId === FACE_GENERATOR.id ? <FacePanel state={state} onChange={changeAlgorithmSettings} face={selectedFace} onDone={() => setFaceId(undefined)} /> :
+          definition?.controls.filter(control => (state.algorithmId !== 'raster.linear-blocks' || !LINEAR_LAYOUT_KEYS.has(control.key)) && (!control.key.startsWith('underlay') || Boolean(state.algorithmSettings.colourUnderlay)) && (!control.visibleWhen || (state.algorithmSettings[control.visibleWhen.key] ?? definition.controls.find(item => item.key === control.visibleWhen?.key)?.default) === control.visibleWhen.value)).map((control) => control.type === 'textarea' ? <label key={control.key}>{control.label}<textarea rows={control.rows ?? 10} maxLength={control.maxLength} spellCheck={control.spellCheck ?? false} value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })} /></label> : control.type === 'boolean' ? <label className="check-field" key={control.key}><input type="checkbox" checked={Boolean(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.checked })} /> {control.label}</label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}{control.optionGroups?.map((group) => <optgroup key={group.label} label={group.label}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label> : <RangeField key={control.key} label={control.label} unit={control.unit} value={Number(state.algorithmSettings[control.key] ?? control.default)} min={control.min ?? 0} max={control.max ?? 100} step={control.step} numberOnly={control.type === 'number'} onChange={(value) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: value })} />)}
         {state.algorithmId === 'raster.straight-lines' && state.algorithmSettings.secondPass === true && <label>Definition pen pass<select value={definitionPassId} disabled={!definitionPasses.length} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, definitionPassId: event.target.value })}>{definitionPasses.map(pass => <option value={pass.id} key={pass.id}>{pass.name}</option>)}</select>{!definitionPasses.length && <small>Add a second pass under Pens &amp; passes.</small>}</label>}
-        <button className="button quiet full" onClick={() => changeAlgorithmSettings(algorithmDefaults(state.algorithmId))}><RefreshCw size={15} /> Reset {project.mode === 'raster' ? 'vectorisation' : 'generator'} settings</button>
+        {!selectedFace && <button className="button quiet full" onClick={() => changeAlgorithmSettings(algorithmDefaults(state.algorithmId))}><RefreshCw size={15} /> Reset {project.mode === 'raster' ? 'vectorisation' : 'generator'} settings</button>}
       </Panel>}
       {state.algorithmId === 'raster.colour-separation' && <Panel title="Colours & pieces" open><ColourSeparationPanel state={state} updateState={updateState} selected={selectedRegion} setSelected={setSelectedRegion} engraving={project.mode === 'engraving'} /></Panel>}
       {(project.mode === 'svg' || isMap || project.mode === 'linocut') && <Panel title="Layers & treatments" open><VectorLayerEditor state={state} updateState={updateState} /></Panel>}
@@ -443,7 +451,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         <p className="panel-copy">{project.mode === 'linocut' ? 'Geometry is clipped to the safe area. Straight-blade output is split into indexed direction groups, lifted between groups, and never joined across gaps.' : project.mode === 'engraving' ? 'Paths are clipped to the tile safe area, lifted to clearance Z between cuts, and ordered to reduce travel. Export separate files for each enamel colour if you want to inspect or machine them independently.' : 'Geometry is clipped to the safe area. G-code output uses nearest-neighbour path ordering and automatically chooses the shorter path direction.'}</p></Panel>
     </aside>
     <section className="workspace">
-      <CanvasPreview state={state} geometry={outputGeometry!} updateState={updateState} selectedRegion={state.algorithmId === 'raster.colour-separation' && state.geometry.colourSeparation?.regions.some(r => r.id === selectedRegion) ? selectedRegion : undefined} />
+      <CanvasPreview state={state} faces={tiles} selectedFace={selectedFace} selectFace={setFaceId} geometry={outputGeometry!} updateState={updateState} selectedRegion={state.algorithmId === 'raster.colour-separation' && state.geometry.colourSeparation?.regions.some(r => r.id === selectedRegion) ? selectedRegion : undefined} />
       <div className={`render-status ${render.error ? 'failed' : ''}`}>
         {render.stopped && <button className="retry-render" onClick={() => setRedrawNonce(value => value + 1)}>Redraw</button>}
         <span>{render.error ?? render.message}</span><span>{(outputGeometry?.paths.length ?? state.geometry.paths.length).toLocaleString()} paths · {(drawingLength / 1000).toFixed(1)} m drawing</span>
@@ -562,7 +570,10 @@ function PenPassEditor({ state, updateState, cutting, engraving, onCapturePaintW
   })}<button className="button quiet full" onClick={addPass}><Plus size={15} /> Add pass</button></div>;
 }
 
-function CanvasPreview({ state, geometry, updateState, selectedRegion }: { state: ProjectState; geometry: PlotGeometry; updateState: (update: Partial<ProjectState>) => void; selectedRegion?: string }) {
+function CanvasPreview({ state, geometry, updateState, selectedRegion, faces, selectedFace, selectFace }: {
+  state: ProjectState; geometry: PlotGeometry; updateState: (update: Partial<ProjectState>) => void; selectedRegion?: string;
+  faces?: FaceTile[]; selectedFace?: FaceTile; selectFace: (id?: string) => void;
+}) {
   const { canvas, pens, passes, viewport } = state;
   const previewPaths = geometry.generator === state.algorithmId ? geometry.paths : [];
   const pathChunkCache = useRef(new WeakMap<PlotPath['points'], { closed?: boolean; chunks: Path2D[] }>());
@@ -710,6 +721,14 @@ function CanvasPreview({ state, geometry, updateState, selectedRegion }: { state
         strokeCache.draw(context, group, { colour: pen.color, widthMm: pen.widthMm, paperColour: PAPER_COLOURS[paperColour], selectedRegion }, pixelWidth, pixelHeight, canvas.widthMm, canvas.heightMm);
       }
       const activeAnnotationId = draggingAnnotationId ?? hoveredAnnotationId;
+      if (selectedFace) {
+        const { centre, top, width, height } = selectedFace;
+        context.strokeStyle = '#23724b';
+        context.lineWidth = 0.4;
+        context.setLineDash([1.5, 1.5]);
+        context.strokeRect(centre - 0.69 * width, top - 0.5, 1.38 * width, height + 1);
+        context.setLineDash([]);
+      }
       const activeTile = mosaicMenu && mosaicSections?.find(tile => tile.id === mosaicMenu.tileId);
       if (activeTile && activeTile.polygon.length) {
         context.globalAlpha = 1;
@@ -742,9 +761,9 @@ function CanvasPreview({ state, geometry, updateState, selectedRegion }: { state
     const observer = new ResizeObserver(scheduleDraw);
     observer.observe(preview);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); };
-  }, [annotationHitAreas, canvas.heightMm, canvas.marginMm, canvas.paperColour, canvas.widthMm, draggingAnnotationId, hoveredAnnotationId, styleKey, visibilityKey, previewGroups, strokeCache, quality, detailZoom, selectedRegion, mosaicMenu, mosaicSections]);
+  }, [annotationHitAreas, canvas.heightMm, canvas.marginMm, canvas.paperColour, canvas.widthMm, draggingAnnotationId, hoveredAnnotationId, styleKey, visibilityKey, previewGroups, strokeCache, quality, detailZoom, selectedRegion, selectedFace, mosaicMenu, mosaicSections]);
 
-  return <div className={`canvas-stage${hoveredAnnotationId ? ' annotation-hover' : ''}${draggingAnnotationId ? ' annotation-dragging' : ''}`} onWheelCapture={(event) => { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); zoom(event.deltaY < 0 ? 1.12 : 0.89, { x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 }); }} onPointerMove={(event) => {
+  return <div className={`canvas-stage${faces ? ' face-stage' : ''}${hoveredAnnotationId ? ' annotation-hover' : ''}${draggingAnnotationId ? ' annotation-dragging' : ''}`} onWheelCapture={(event) => { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); zoom(event.deltaY < 0 ? 1.12 : 0.89, { x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 }); }} onPointerMove={(event) => {
     if (drag.current) {
       navigation.set({ ...navigation.current, x: drag.current.vx + event.clientX - drag.current.x, y: drag.current.vy + event.clientY - drag.current.y }, false);
       return;
@@ -771,7 +790,15 @@ function CanvasPreview({ state, geometry, updateState, selectedRegion }: { state
     if (tileId === undefined) { setMosaicMenu(undefined); return; }
     event.preventDefault();
     setMosaicMenu({ tileId, x: event.clientX, y: event.clientY, settingsKey });
-  }} onPointerUp={(event) => { if (drag.current) navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); }} onLostPointerCapture={() => { navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); }} onPointerLeave={(event) => { if (!annotationDrag.current) setHoveredAnnotationId(undefined); if (!event.currentTarget.hasPointerCapture(event.pointerId)) { drag.current = undefined; navigation.finish(); } }} onPointerDown={(event) => {
+  }} onPointerUp={(event) => {
+    const start = drag.current;
+    if (faces && start && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) {
+      const point = paperPoint(event.clientX, event.clientY);
+      const hit = point && faces.find(tile => Math.abs(point.x - tile.centre) <= tile.width * 0.69
+        && point.y >= tile.top && point.y <= tile.top + tile.height);
+      selectFace(hit === selectedFace ? undefined : hit?.id);
+    }
+    if (drag.current) navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }} onPointerCancel={() => { navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); }} onLostPointerCapture={() => { navigation.finish(); drag.current = undefined; annotationDrag.current = undefined; setDraggingAnnotationId(undefined); }} onPointerLeave={(event) => { if (!annotationDrag.current) setHoveredAnnotationId(undefined); if (!event.currentTarget.hasPointerCapture(event.pointerId)) { drag.current = undefined; navigation.finish(); } }} onPointerDown={(event) => {
     if (event.button !== 0) return;
     const point = paperPoint(event.clientX, event.clientY);
     const hit = hitAnnotation(point);

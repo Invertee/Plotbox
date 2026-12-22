@@ -1,10 +1,10 @@
 import type { ProjectState } from '@plotter/core';
-import { linearMosaicAutomaticPassId, linearMosaicOverrides } from '@plotter/algorithms';
+import { FACE_GENERATOR, linearMosaicAutomaticPassId, linearMosaicOverrides } from '@plotter/algorithms';
 
 /** Tool calibration is an export concern; only physical widths affect geometry. */
 export function geometryPenKey(state: ProjectState): string {
   const { algorithmId, passes, pens } = state;
-  if (['raster.colour-separation', 'raster.continuous-scribble', 'raster.paint-scribble', 'raster.straight-lines'].includes(algorithmId)) {
+  if ([FACE_GENERATOR.id, 'raster.colour-separation', 'raster.continuous-scribble', 'raster.paint-scribble', 'raster.straight-lines'].includes(algorithmId)) {
     return JSON.stringify(passes.map(pass => [pass.id, pens.find(pen => pen.id === pass.penId)?.widthMm ?? 0.3]));
   }
   if (algorithmId === 'raster.tonal-area-fill') {
