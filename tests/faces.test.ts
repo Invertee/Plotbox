@@ -27,7 +27,7 @@ describe('Face generator', () => {
     for (const { key, options } of FACE_PIECES) {
       const styles = options.slice(1).map(option => option.value);
       const tiles = faceTiles(canvas, {
-        columns: 6, rows: 6, hatChance: key === 'hair' ? 0 : 100, glassesChance: 100, cheekChance: 100,
+        columns: 6, rows: Math.ceil(styles.length / 6), hatChance: key === 'hair' ? 0 : 100, glassesChance: 100, cheekChance: 100,
       });
       const names = tiles.slice(0, styles.length).map(tile => tile.pieces[key]);
       expect(new Set(names)).toEqual(new Set(styles));

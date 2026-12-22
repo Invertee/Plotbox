@@ -221,6 +221,39 @@ export const eyes: Record<string, Eye> = {
       if (!p.compact) p.path(-7, -11).q(-1, -15, 6, -11);
     }
   },
+  'Hourglass': p => {
+    p.path(-9, -11).l(9, -11).q(2, 0, -9, 11).l(9, 11).q(-2, 0, -9, -11).close();
+  },
+  'Windswept': (p, gaze) => {
+    p.path(-9, 4).q(-5, -11, 13, -9).q(7, 12, -9, 4).close();
+    p.dot(1 + gaze * 3, -1, 2);
+    if (!p.compact) p.path(5, 8).l(12, 3);
+  },
+  'Keyholes': p => {
+    p.path(-4, 2).c(-16, -14, 16, -14, 4, 2).l(8, 12).l(-7, 12).close();
+    if (!p.compact) p.dot(0, -5);
+  },
+  'Sunrise': (p, gaze) => {
+    p.path(-11, 5).l(11, 5);
+    p.path(-8, 5).c(-9, -11, 8, -12, 8, 5);
+    p.dot(gaze * 3, 0);
+    if (p.fine) p.path(1, -10).l(2, -15);
+  },
+  'Sideways eight': p => p.path(0, 0).c(-15, -22, -14, 21, 0, 0)
+    .c(14, -21, 15, 20, 0, 0).close(),
+  'Sleepwalker': p => {
+    p.path(-11, -8).l(8, -8).l(-7, 8).l(10, 8);
+    if (!p.compact) p.path(6, 8).l(10, 13);
+  },
+  'Searchlights': (p, gaze, left) => {
+    p.oval(0, 0, 10, 12);
+    if (p.compact) p.dot(3 * gaze, left ? 5 : -5);
+    else p.oval(3 * gaze, left ? 5 : -5, 4);
+  },
+  'Droopy lashes': p => {
+    p.path(-10, -9).q(2, 11, 11, -2);
+    for (const x of p.compact ? [2] : [-4, 2, 8]) p.path(x, x < 0 ? -1 : 1).l(x + 2, 11);
+  },
   'Dropped': p => {
     p.path(-5, -10).c(2, -17, 9, -8, 7, 1).q(7, 10, -2, 10)
       .q(-7, 10, -5, -10).close();
