@@ -1,8 +1,12 @@
 import type { CanvasSettings, PlotGeometry, Point } from '@plotter/core';
 import { drawableBounds } from '@plotter/geometry';
 import type { AlgorithmDefinition } from './index';
+import futural from './futural.json';
+
+export const DRAWLAND_FONT = { value: 'Futural', label: 'Drawland Futural' };
 
 export const FONT_GROUPS = [
+  { label: 'Cartography', options: [DRAWLAND_FONT] },
   { label: 'Card messages', options: [
     { value: 'EMSReadability', label: 'EMS Readability' },
     { value: 'EMSReadabilityItalic', label: 'EMS Readability Italic' },
@@ -59,6 +63,7 @@ type StrokeGlyph = { advance: number; strokes: Point[][]; minX: number; maxX: nu
 type TextLine = { glyphs: { x: number; glyph: StrokeGlyph }[]; advance: number; minX: number; maxX: number };
 
 async function loadFont(typeface: string): Promise<Font> {
+  if (typeface === DRAWLAND_FONT.value) return futural;
   const fontId = FONT_GROUPS.some((group) => group.options.some((option) => option.value === typeface)) ? typeface : DEFAULT_FONT;
   return (await import(`./strokeFonts/${fontId}.json`)).default;
 }
@@ -106,6 +111,21 @@ function readGlyph({ advance, path }: Font['glyphs'][string], tolerance: number)
     minX: Math.min(...points.map((point) => point.x)), maxX: Math.max(...points.map((point) => point.x)),
     minY: Math.min(...points.map((point) => point.y)), maxY: Math.max(...points.map((point) => point.y)),
   };
+}
+
+// Map pins need synchronous geometry for their background masks.
+export function futuralLabel(text: string, origin: Point, height: number): Point[][] {
+  const font: Font = futural;
+  const scale = height / 21;
+  let cursor = origin.x;
+  return [...text.normalize('NFC')].flatMap(character => {
+    const glyph = readGlyph(font.glyphs[character] ?? font.glyphs['?']!, 0.25);
+    const paths = glyph.strokes.map(stroke => stroke.map(p => ({
+      x: cursor + p.x * scale, y: origin.y + height + p.y * scale,
+    })));
+    cursor += glyph.advance * scale;
+    return paths;
+  });
 }
 
 const emptyLine = (): TextLine => ({ glyphs: [], advance: 0, minX: Infinity, maxX: -Infinity });

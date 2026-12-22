@@ -45,7 +45,7 @@ export function DrawlandScript({ script, busy, change, run }: Props) {
         onChange={event => change(event.target.value)} />
     </div>
     {error && <div className="notice error">{error}</div>}
-    <small>Use <code>output(region)</code> for the picker or specify coordinates in <code>output</code>. Supports Drawland calls, constants, arithmetic and built-in views. Loops, file reads and external URLs are unavailable.</small>
+    <small>Use <code>output(region)</code> for the picker or specify coordinates in <code>output</code>. Supports built-in views, inline GeoJSON FeatureCollections and array <code>map</code> and <code>forEach</code> with arrow functions (1,000 total iterations). File reads and external URLs are unavailable.</small>
   </div>;
   return <>
     <input hidden type="file" accept=".js,.txt" ref={file} onChange={e => void load(e.currentTarget)} />

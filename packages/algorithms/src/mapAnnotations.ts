@@ -1,5 +1,5 @@
 import { BITMAP_FONT } from '@plotter/geometry';
-import { generateTextDesign } from './textDesign';
+import { DRAWLAND_FONT, futuralLabel, generateTextDesign } from './textDesign';
 import type { CanvasSettings, MapAnnotation, MapTitleSettings, PlotGeometry, PlotPath, Point } from '@plotter/core';
 import { clipPathBehindPolygon } from './isometric';
 
@@ -11,6 +11,7 @@ export const MAP_ANNOTATION_FONT_OPTIONS = [
   { id: 'single-line', label: 'Single line' },
   { id: 'block', label: 'Block' },
   { id: 'dot-matrix', label: 'Dot matrix' },
+  { id: DRAWLAND_FONT.value, label: DRAWLAND_FONT.label },
 ] as const;
 
 type PathShape = { points: Point[]; closed?: boolean; channel: string };
@@ -86,6 +87,7 @@ function glyphPaths(character: string, origin: Point, height: number, font: stri
 }
 
 function labelPaths(label: string, origin: Point, height: number, font: string): PathShape[] {
+  if (font === DRAWLAND_FONT.value) return futuralLabel(label, origin, height).map(points => ({ points, channel: 'label' }));
   const cell = height / 7;
   const advance = cell * 6;
   return [...label].flatMap((character, index) => glyphPaths(character, { x: origin.x + index * advance, y: origin.y }, height, font));

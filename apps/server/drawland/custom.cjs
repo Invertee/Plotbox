@@ -3,7 +3,7 @@ const drawland = require('drawland');
 
 // Interpret only drawing expressions. Never evaluate pasted JavaScript in Node.
 const calls = new Set(drawland.FUNCTIONS.filter(name =>
-  !['features.json', 'features.geojson', 'burin.script', 'burin.terrain', 'paint'].includes(name)));
+  !['features.json', 'burin.script', 'burin.terrain', 'paint'].includes(name)));
 const views = new Set(['city-grain', 'napkin-sketch', 'beton-brut', 'tree-line', 'lead-line', 'salt-and-stone']);
 const blocked = new Set(['__proto__', 'constructor', 'prototype', 'file', 'url', 'source', 'screen', 'slices', 'warp']);
 
@@ -19,9 +19,34 @@ function checkFrame(graph) {
 module.exports = function customGraph(script, region) {
   const program = parse(script, { ecmaVersion: 2022, locations: true });
   const graph = new drawland.Graph();
-  const vars = new Map([['region', region]]);
+  let vars = new Map([['region', region]]);
+  let iterations = 0;
   let viewsUsed = 0;
   let currentLine = 1;
+  function iterate(node) {
+    const items = value(node.callee.object);
+    const [fn] = node.arguments;
+    if (!Array.isArray(items) || node.arguments.length !== 1 || fn?.type !== 'ArrowFunctionExpression' ||
+        fn.async || fn.params.length > 2 || fn.params.some(p => p.type !== 'Identifier')) {
+      throw new Error('Use an array and an arrow function with optional item and index parameters.');
+    }
+    // Charge nested calls against the same per-script budget.
+    iterations += items.length;
+    if (iterations > 1000) throw new Error('Use at most 1000 array iterations per script.');
+    const outer = vars;
+    const run = (item, index) => {
+      vars = new Map(outer);
+      if (fn.params[0]) vars.set(fn.params[0].name, item);
+      if (fn.params[1]) vars.set(fn.params[1].name, index);
+      try {
+        return fn.expression ? value(fn.body) : statements(fn.body.body, true);
+      } finally {
+        vars = outer;
+      }
+    };
+    return node.callee.property.name === 'map' ? items.map(run) : items.forEach(run);
+  }
+
   function value(node) {
     currentLine = node.loc.start.line;
     switch (node.type) {
@@ -66,11 +91,16 @@ module.exports = function customGraph(script, region) {
       }
       case 'CallExpression': {
         const c = node.callee;
+        if (c.type === 'MemberExpression' && !c.computed && ['map', 'forEach'].includes(c.property.name)) {
+          return iterate(node);
+        }
         const name = c.type === 'Identifier' ? c.name :
           c.type === 'MemberExpression' && !c.computed && c.object.type === 'Identifier' ? c.object.name + '.' + c.property.name : '';
         if (!calls.has(name)) throw new Error('Unsupported drawing call ' + (name || 'expression'));
         const args = node.arguments.map(value);
         currentLine = node.loc.start.line;
+        if (name === 'features.geojson' && (args.length !== 1 || args[0]?.type !== 'FeatureCollection' ||
+            !Array.isArray(args[0].features))) throw new Error('Use an inline GeoJSON FeatureCollection.');
         if (name === 'view' && (!views.has(args[1]) || ++viewsUsed > 4)) throw new Error('Use up to four built-in paper views, such as "city-grain".');
         if (name === 'output') args[0] = { ...region, ...args[0] };
         const [group, method] = name.split('.');
@@ -80,17 +110,26 @@ module.exports = function customGraph(script, region) {
     throw new Error('Unsupported expression ' + node.type);
   }
 
-  try {
-    for (const statement of program.body) {
+  function statements(body, inCallback = false) {
+    for (const statement of body) {
       currentLine = statement.loc.start.line;
+      if (inCallback && statement.type === 'ReturnStatement') return statement.argument ? value(statement.argument) : undefined;
       if (statement.type === 'VariableDeclaration') {
-        for (const variable of statement.declarations) {
-          if (variable.id.type !== 'Identifier' || !variable.init) throw new Error('Declare a named value with an initializer.');
-          vars.set(variable.id.name, value(variable.init));
+        for (const { id, init } of statement.declarations) {
+          if (init && id.type === 'Identifier') vars.set(id.name, value(init));
+          else if (init && id.type === 'ArrayPattern' && id.elements.every(e => e?.type === 'Identifier')) {
+            const items = value(init);
+            if (!Array.isArray(items)) throw new Error('Expected an array to destructure.');
+            id.elements.forEach((e, i) => vars.set(e.name, items[i]));
+          } else throw new Error('Declare a named value with an initializer.');
         }
       } else if (statement.type === 'ExpressionStatement') value(statement.expression);
       else if (statement.type !== 'EmptyStatement') throw new Error('Use declarations and Drawland calls.');
     }
+  }
+
+  try {
+    statements(program.body);
     const result = graph.finish();
     checkFrame(result);
     return JSON.stringify(result);

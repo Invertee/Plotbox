@@ -192,7 +192,8 @@ export function MapTitlePanel({ state, updateState, geographic }: { geographic: 
     {title.enabled && <>
       <label>Title<input value={title.text} placeholder="e.g. Chamonix" onChange={(event) => updateTitle({ text: event.target.value })} /></label>
       <label>Font<select value={title.font} onChange={event => updateTitle({ font: event.target.value })}>
-        {MAP_ANNOTATION_FONT_OPTIONS.map(option => <option value={option.id} key={option.id}>{option.label}</option>)}
+        {MAP_ANNOTATION_FONT_OPTIONS.filter(option => !FONT_GROUPS.some(group => group.options.some(font => font.value === option.id)))
+          .map(option => <option value={option.id} key={option.id}>{option.label}</option>)}
         {FONT_GROUPS.map(group => <optgroup key={group.label} label={group.label}>
           {group.options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </optgroup>)}
