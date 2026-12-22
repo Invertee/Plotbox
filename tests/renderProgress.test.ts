@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { createDefaultState } from '@plotter/core';
+import { createDefaultState, type PlotPath } from '@plotter/core';
 import { algorithmDefaults, generateAlgorithm, generateVectorLayers } from '@plotter/algorithms';
 
 it('reports stages while rendering generative, vector and raster previews in the worker', async () => {
@@ -28,5 +28,20 @@ it('reports stages while rendering generative, vector and raster previews in the
     const raster = await run('raster', 'raster.linear-blocks', { imageData: { width: 8, height: 8, data: new Uint8ClampedArray(256) } });
     expect(raster.paths.length).toBeGreaterThan(0);
     expect(raster.stages.some(event => event.message.includes('linear'))).toBe(true);
+
+    const turtleSettings = {
+      script: 'const turtle = new Turtle(); turtle.penup(); turtle.goto(-10, 0); turtle.pendown(); turtle.goto(0, 0); turtle.goto(100, 0);',
+    };
+    const turtlePlacement = { ...state.turtlePlacement, fit: 'stretch' };
+    const original = await run('generative', 'generative.turtle', { settings: turtleSettings, turtlePlacement });
+    const offset = await run('generative', 'generative.turtle', {
+      settings: turtleSettings,
+      turtlePlacement: { ...turtlePlacement, secondPass: true, secondPassOffsetXmm: 1, secondPassOffsetYmm: -0.5 },
+    });
+    expect(original.paths).toHaveLength(1);
+    expect(offset.paths.filter((path: PlotPath) => path.passId === passIds[0])).toEqual(original.paths);
+    const copies = offset.paths.filter((path: PlotPath) => path.passId === passIds[1]);
+    expect(copies).toHaveLength(1);
+    expect(copies[0].points).toEqual([{ x: 96.7, y: 73.5 }, { x: 106, y: 73.5 }, { x: 198, y: 73.5 }]);
   } finally { vi.unstubAllGlobals(); }
 });

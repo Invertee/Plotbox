@@ -450,10 +450,32 @@ function clipLine(start: Point, end: Point, bounds: Bounds): [Point, Point] | un
 
 function turtleGeometry(job: Job): PlotGeometry {
   const bounds = drawableBounds(job.canvas.widthMm, job.canvas.heightMm, job.canvas.marginMm);
-  const passId = job.passIds[0] ?? 'pass-1';
-  const paths: PlotPath[] = [];
-  let current: Point[] = [];
-  const flush = () => { if (current.length > 1) paths.push({ id: `turtle-${paths.length}`, points: current, passId, layerId: 'layer-1' }); current = []; };
+  const buildStrokes = (passId: string, prefix: string) => {
+    const paths: PlotPath[] = [];
+    let current: Point[] = [];
+    const flush = () => {
+      if (current.length > 1) paths.push({ id: `${prefix}-${paths.length}`, points: current, passId, layerId: 'layer-1' });
+      current = [];
+    };
+    const append = (start: Point, end: Point, onBreak?: () => void) => {
+      if (Math.hypot(end.x - start.x, end.y - start.y) <= 0.001) return;
+      const previous = current[current.length - 1];
+      if (!previous || Math.hypot(previous.x - start.x, previous.y - start.y) > 0.001) {
+        flush();
+        onBreak?.();
+        current = [start];
+      }
+      current.push(end);
+    };
+    return { append, flush, paths };
+  };
+  const primary = buildStrokes(job.passIds[0] ?? 'pass-1', 'turtle');
+  const secondPassId = job.turtlePlacement.secondPass ? job.passIds[1] : undefined;
+  const secondary = secondPassId ? buildStrokes(secondPassId, 'turtle-offset') : undefined;
+  const dx = job.turtlePlacement.secondPassOffsetXmm;
+  const dy = job.turtlePlacement.secondPassOffsetYmm;
+  const shifted = (point: Point): Point => ({ x: point.x + dx, y: point.y + dy });
+  const flush = () => { primary.flush(); secondary?.flush(); };
   const width = bounds.maxX - bounds.minX;
   const height = bounds.maxY - bounds.minY;
   const scalePercent = Math.max(0.01, job.turtlePlacement.scalePercent / 100);
@@ -487,12 +509,13 @@ function turtleGeometry(job: Job): PlotGeometry {
     // "ignore first draw line" option.
     if (Math.hypot(end.x - start.x, end.y - start.y) <= 0.001) return;
     if (ignoreFirstDraw && drawCount++ === 0) return;
-    const previous = current[current.length - 1];
-    if (!previous || Math.hypot(previous.x - start.x, previous.y - start.y) > 0.001) {
-      flush();
-      current = [start];
+    primary.append(start, end, secondary?.flush);
+    if (secondary && Number.isFinite(dx) && Number.isFinite(dy)) {
+      // Copy the accepted stroke so both passes use the same script run and omit the same setup moves.
+      const offsetSegment = clipLine(shifted(start), shifted(end), bounds);
+      if (offsetSegment) secondary.append(...offsetSegment);
+      else secondary.flush();
     }
-    current.push(end);
   };
   progress(job.jobId, 0.2, 'Executing TurtleToy code');
   let script = String(job.settings.script ?? '');
@@ -506,6 +529,7 @@ function turtleGeometry(job: Job): PlotGeometry {
   });
   if (executionError) throw executionError;
   flush();
+  const paths = secondary ? primary.paths.concat(secondary.paths) : primary.paths;
   return { generator: job.algorithmId, paths, generatedAt: new Date().toISOString() };
 }
 

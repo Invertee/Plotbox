@@ -375,23 +375,30 @@ function passGCode(pass: PlotPass, pen: PenProfile, geometry: PlotGeometry, sett
 }
 
 export function generateGCode(projectName: string, geometry: PlotGeometry, passes: PlotPass[], pens: PenProfile[], settings: GCodeSettings, page: number | Pick<CanvasSettings, 'widthMm' | 'heightMm'>, split = false, onProgress?: GCodeProgress): GCodeDocument[] {
-  const pageHeight = typeof page === 'number' ? page : page.heightMm;
+  const sourceHeight = typeof page === 'number' ? page : page.heightMm;
   const pageWidth = typeof page === 'number' ? undefined : page.widthMm;
+  const clockwise = settings.rotation === 90;
+  const counterclockwise = settings.rotation === 270;
+  const rotate = clockwise || counterclockwise;
+  if (rotate && !Number.isFinite(pageWidth)) throw new Error('Rotation requires the page width.');
   if (settings.flipHorizontal && !Number.isFinite(pageWidth)) throw new Error('Horizontal flipping requires the page width.');
+  const pageHeight = rotate ? pageWidth! : sourceHeight;
   // Saved geometry may contain null coordinates because JSON serialises NaN
   // and Infinity as null. Split at those points instead of joining across an
   // invalid span or failing the entire export in number formatting.
   const paths = geometry.paths.flatMap(finitePathSegments);
-  // Reflect in paper coordinates before changing origin or calculating blade angles.
+  // Flip relative to the source page, then rotate before changing origin or calculating blade angles.
   const safeGeometry = {
     ...geometry,
-    paths: settings.flipHorizontal || settings.flipVertical ? paths.map((path) => ({
+    paths: rotate || settings.flipHorizontal || settings.flipVertical ? paths.map((path) => ({
       ...path,
-      points: path.points.map((point) => ({
-        ...point,
-        x: settings.flipHorizontal ? pageWidth! - point.x : point.x,
-        y: settings.flipVertical ? pageHeight - point.y : point.y,
-      })),
+      points: path.points.map((point) => {
+        const x = settings.flipHorizontal ? pageWidth! - point.x : point.x;
+        const y = settings.flipVertical ? sourceHeight - point.y : point.y;
+        if (clockwise) return { ...point, x: sourceHeight - y, y: x };
+        if (counterclockwise) return { ...point, x: y, y: pageWidth! - x };
+        return { ...point, x, y };
+      }),
     })) : paths,
   };
   const active = passes.filter((pass) => pass.enabled && safeGeometry.paths.some((path) => path.passId === pass.id));

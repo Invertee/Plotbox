@@ -19,6 +19,20 @@ const settings: GCodeSettings = { origin: 'bottom-left', travelFeed: 5000, parkX
 
 describe('G-code output', () => {
   it.each([
+    { origin: 'top-left', rotation: 90, flipHorizontal: false, split: false, points: [[170, 30], [150, 50]] },
+    { origin: 'bottom-left', rotation: 90, flipHorizontal: false, split: true, points: [[170, 118], [150, 98]] },
+    { origin: 'bottom-left', rotation: 270, flipHorizontal: true, split: false, points: [[40, 118], [60, 98]] },
+  ] as const)('rotates a rectangular page by $rotation degrees with $origin origin', ({ origin, rotation, flipHorizontal, split, points }) => {
+    const [document] = generateGCode('Rotated', geometry, [passes[1]!], pens, {
+      ...settings, origin, rotation, flipHorizontal, parkX: 7, parkY: 9,
+    }, { widthMm: 148, heightMm: 210 }, split);
+    const vertices = document!.content.match(/^G[01] X\d+ Y\d+/gm);
+    expect(vertices?.slice(0, 2).map(line => line.slice(3))).toEqual(expect.arrayContaining(points.map(([x, y]) => `X${x} Y${y}`)));
+    expect(vertices?.at(-1)).toBe('G0 X7 Y9');
+    expect(geometry.paths[1]?.points).toEqual([{ x: 30, y: 40 }, { x: 50, y: 60 }]);
+  });
+
+  it.each([
     { origin: 'top-left', horizontal: true, vertical: false, split: false, points: [[118, 40], [98, 60]] },
     { origin: 'top-left', horizontal: false, vertical: true, split: true, points: [[30, 170], [50, 150]] },
     { origin: 'bottom-left', horizontal: true, vertical: true, split: true, points: [[118, 40], [98, 60]] },

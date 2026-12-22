@@ -423,7 +423,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {state.algorithmId === 'generative.guilloche' && <p className="panel-copy">Choose a rose, barleycorn, moiré, petal, spirograph or spiral design. Parallel passes draw closely spaced companion lines; colour arrangements assign your Pens &amp; passes palette to the curves or to sections of each curve.</p>}
         {state.algorithmId === 'generative.flow-field' && <p className="panel-copy">Shape the streamlines with rain, waterfall, radial, vortex, four-way, diamond or magnetic fields. Broken trails make the short plotted marks shown in the reference; colour cycling uses the Pens &amp; passes palette.</p>}
         {(state.algorithmId === 'raster.paint-scribble' || state.algorithmId === 'raster.paint-scanlines') && <p className="panel-copy">This paint-aware variant stores image tone as brush pressure. Assign the pass to Paint below and enable variable Z to map highlights and shadows across the configured contact range.</p>}
-        {state.algorithmId === 'generative.turtle' && <><p className="panel-copy">Runs standard TurtleToy code with <code>Canvas</code>, <code>new Turtle()</code> and optional <code>walk(i)</code>. <a href="https://turtletoy.net/syntax" target="_blank" rel="noreferrer">TurtleToy API reference</a>.</p><button className="button quiet full" disabled={render.active} onClick={() => setRedrawNonce((value) => value + 1)}><RefreshCw size={15} className={render.active ? 'spin' : undefined} /> Redraw</button><div className="source-placement"><label>Fit TurtleToy canvas<select value={state.turtlePlacement.fit} onChange={(event) => updateState({ turtlePlacement: { ...state.turtlePlacement, fit: event.target.value as ProjectState['turtlePlacement']['fit'] } })}><option value="contain">Contain — preserve scale</option><option value="cover">Cover — crop to fill</option><option value="stretch">Stretch — fill exactly</option></select></label><RangeField label="Canvas scale" unit="%" value={state.turtlePlacement.scalePercent} min={10} max={300} step={5} onChange={(value) => updateState({ turtlePlacement: { ...state.turtlePlacement, scalePercent: value } })} /><div className="field-row compact"><label>Offset X (mm)<NumberInput step="1" value={state.turtlePlacement.offsetXmm} onValueChange={nextValue => updateState({ turtlePlacement: { ...state.turtlePlacement, offsetXmm: nextValue } })} /></label><label>Offset Y (mm)<NumberInput step="1" value={state.turtlePlacement.offsetYmm} onValueChange={nextValue => updateState({ turtlePlacement: { ...state.turtlePlacement, offsetYmm: nextValue } })} /></label></div><button className="button quiet full" onClick={() => updateState({ turtlePlacement: { ...DEFAULT_TURTLE_PLACEMENT } })}>Reset TurtleToy canvas</button></div></>}
+        {state.algorithmId === 'generative.turtle' && <TurtlePlacementPanel state={state} updateState={updateState} rendering={render.active} redraw={() => setRedrawNonce(value => value + 1)} />}
         {state.algorithmId === 'raster.linear-blocks' && <LinearBlocksPanel settings={state.algorithmSettings} onChange={changeAlgorithmSettings} canvas={state.canvas} placement={state.rasterPlacement} sourceImage={state.sourceImage} passes={state.passes.filter(pass => !pass.id.startsWith('scribble-colour-pass-'))} />}
         {state.algorithmId === FACE_GENERATOR.id ? <FacePanel state={state} onChange={changeAlgorithmSettings} face={selectedFace} onDone={() => setFaceId(undefined)} /> :
           definition?.controls.filter(control => (state.algorithmId !== 'raster.linear-blocks' || !LINEAR_LAYOUT_KEYS.has(control.key)) && (!control.key.startsWith('underlay') || Boolean(state.algorithmSettings.colourUnderlay)) && (!control.visibleWhen || (state.algorithmSettings[control.visibleWhen.key] ?? definition.controls.find(item => item.key === control.visibleWhen?.key)?.default) === control.visibleWhen.value)).map((control) => control.type === 'textarea' ? <label key={control.key}>{control.label}<textarea rows={control.rows ?? 10} maxLength={control.maxLength} spellCheck={control.spellCheck ?? false} value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })} /></label> : control.type === 'boolean' ? <label className="check-field" key={control.key}><input type="checkbox" checked={Boolean(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.checked })} /> {control.label}</label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}{control.optionGroups?.map((group) => <optgroup key={group.label} label={group.label}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label> : <RangeField key={control.key} label={control.label} unit={control.unit} value={Number(state.algorithmSettings[control.key] ?? control.default)} min={control.min ?? 0} max={control.max ?? 100} step={control.step} numberOnly={control.type === 'number'} onChange={(value) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: value })} />)}
@@ -521,6 +521,50 @@ function BorderPanel({ state, updateState }: { state: ProjectState; updateState:
     {border.enabled && border.pattern === 'text' && <RangeField label="Letter spacing" unit=" mm" value={border.letterSpacingMm ?? 0.8} min={0} max={5} step={0.1} onChange={letterSpacingMm => change({ letterSpacingMm })} />}
     {border.enabled && <label>Plot with pass<select value={border.passId} onChange={(event) => change({ passId: event.target.value })}>{state.passes.map((pass) => <option key={pass.id} value={pass.id}>{pass.name}</option>)}</select></label>}
     {(border.enabled || border.whitespace) && <button className="button quiet full" onClick={() => updateState({ border: { ...DEFAULT_BORDER, passId: state.passes[0]?.id ?? DEFAULT_BORDER.passId } })}><RefreshCw size={15} /> Reset border</button>}
+  </>;
+}
+
+function TurtlePlacementPanel({ state, updateState, rendering, redraw }: { state: ProjectState; updateState: (update: Partial<ProjectState>) => void; rendering: boolean; redraw: () => void }) {
+  const placement = state.turtlePlacement;
+  const secondPass = state.passes[1];
+  const primaryPen = state.pens.find(pen => pen.id === state.passes[0]?.penId);
+  const change = (patch: Partial<typeof placement>) => updateState({ turtlePlacement: { ...placement, ...patch } });
+  const toggleSecondPass = (enabled: boolean) => {
+    if (!enabled || secondPass || !primaryPen) {
+      change({ secondPass: enabled });
+      return;
+    }
+    const pen = { ...primaryPen, id: `pen-${crypto.randomUUID()}`, name: 'Offset pen', color: '#d84a35' };
+    updateState({
+      turtlePlacement: { ...placement, secondPass: true },
+      pens: [...state.pens, pen],
+      passes: [...state.passes, { id: `pass-${crypto.randomUUID()}`, name: 'Offset pass', penId: pen.id, enabled: true }],
+    });
+  };
+  return <>
+    <p className="panel-copy">Runs standard TurtleToy code with <code>Canvas</code>, <code>new Turtle()</code> and optional <code>walk(i)</code>. <a href="https://turtletoy.net/syntax" target="_blank" rel="noreferrer">TurtleToy API reference</a>.</p>
+    <button className="button quiet full" disabled={rendering} onClick={redraw}><RefreshCw size={15} className={rendering ? 'spin' : undefined} /> Redraw</button>
+    <div className="source-placement">
+      <label>Fit TurtleToy canvas<select value={placement.fit} onChange={event => change({ fit: event.target.value as typeof placement.fit })}>
+        <option value="contain">Contain — preserve scale</option>
+        <option value="cover">Cover — crop to fill</option>
+        <option value="stretch">Stretch — fill exactly</option>
+      </select></label>
+      <RangeField label="Canvas scale" unit="%" value={placement.scalePercent} min={10} max={300} step={5} onChange={scalePercent => change({ scalePercent })} />
+      <div className="field-row compact">
+        <label>Offset X (mm)<NumberInput step="1" value={placement.offsetXmm} onValueChange={offsetXmm => change({ offsetXmm })} /></label>
+        <label>Offset Y (mm)<NumberInput step="1" value={placement.offsetYmm} onValueChange={offsetYmm => change({ offsetYmm })} /></label>
+      </div>
+      <button className="button quiet full" onClick={() => change({ fit: DEFAULT_TURTLE_PLACEMENT.fit, scalePercent: DEFAULT_TURTLE_PLACEMENT.scalePercent, offsetXmm: 0, offsetYmm: 0 })}>Reset TurtleToy canvas</button>
+      <label className="check-field"><input type="checkbox" checked={placement.secondPass} onChange={event => toggleSecondPass(event.target.checked)} /> Offset second pass</label>
+      {placement.secondPass && <>
+        <div className="field-row compact">
+          <label>Second pass X (mm)<NumberInput step="0.1" value={placement.secondPassOffsetXmm} onValueChange={secondPassOffsetXmm => change({ secondPassOffsetXmm })} /></label>
+          <label>Second pass Y (mm)<NumberInput step="0.1" value={placement.secondPassOffsetYmm} onValueChange={secondPassOffsetYmm => change({ secondPassOffsetYmm })} /></label>
+        </div>
+        <small>{secondPass?.enabled ? `Uses ${secondPass.name}. Set its colour in Pens & passes.` : 'Enable a second pass in Pens & passes to plot the offset copy.'}</small>
+      </>}
+    </div>
   </>;
 }
 
@@ -925,6 +969,12 @@ function GCodeDrawer({ outputGeometry, projectName, state, updateState, onOpenCo
       <label>Coordinate origin<select value={state.gcode.origin} onChange={(event) => updateState({ gcode: { ...state.gcode, origin: event.target.value as 'top-left' | 'bottom-left' } })}><option value="bottom-left">Bottom-left</option><option value="top-left">Top-left</option></select></label>
       <label className="check-field"><input type="checkbox" checked={state.gcode.flipHorizontal ?? false} onChange={(event) => updateState({ gcode: { ...state.gcode, flipHorizontal: event.target.checked } })} /> Flip horizontally</label>
       <label className="check-field"><input type="checkbox" checked={state.gcode.flipVertical ?? false} onChange={(event) => updateState({ gcode: { ...state.gcode, flipVertical: event.target.checked } })} /> Flip vertically</label>
+      <label>Artwork rotation<select value={state.gcode.rotation ?? 0} onChange={event => updateState({ gcode: { ...state.gcode, rotation: Number(event.target.value) as 0 | 90 | 270 } })}>
+        <option value={0}>None</option>
+        <option value={90}>90° clockwise</option>
+        <option value={270}>90° counterclockwise</option>
+      </select></label>
+      {!!state.gcode.rotation && <small>Rotated page size {state.canvas.heightMm} × {state.canvas.widthMm} mm</small>}
       <label className="check-field"><input type="checkbox" checked={state.gcode.deoverlap ?? false} onChange={event => updateState({ gcode: { ...state.gcode, deoverlap: event.target.checked } })} /> Remove overlaps within each pen pass</label>
       {state.gcode.deoverlap && <label>Overlap tolerance (mm)
         <NumberInput min="0.01" max="2" step="0.01" value={state.gcode.deoverlapToleranceMm ?? 0.1}

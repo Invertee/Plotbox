@@ -408,6 +408,9 @@ export interface TurtlePlacementSettings {
   scalePercent: number;
   offsetXmm: number;
   offsetYmm: number;
+  secondPass: boolean;
+  secondPassOffsetXmm: number;
+  secondPassOffsetYmm: number;
 }
 
 export const DEFAULT_TURTLE_PLACEMENT: TurtlePlacementSettings = {
@@ -415,6 +418,9 @@ export const DEFAULT_TURTLE_PLACEMENT: TurtlePlacementSettings = {
   scalePercent: 100,
   offsetXmm: 0,
   offsetYmm: 0,
+  secondPass: false,
+  secondPassOffsetXmm: 0.5,
+  secondPassOffsetYmm: 0.5,
 };
 
 export interface HandDrawnSettings {
@@ -435,6 +441,7 @@ export const DEFAULT_HAND_DRAWN: HandDrawnSettings = {
 export interface GCodeSettings {
   handDrawn?: HandDrawnSettings;
   origin: 'top-left' | 'bottom-left';
+  rotation?: 0 | 90 | 270;
   flipHorizontal?: boolean;
   flipVertical?: boolean;
   deoverlap?: boolean;
