@@ -7,6 +7,8 @@ type Transform = (x: number, y: number) => Point;
 export class Stroke {
   readonly points: Point[];
   closed = false;
+  accent?: 'hat' | 'eye' | 'frame' | 'accessory';
+  fillOnly = false;
 
   constructor(private pen: Pen, x: number, y: number) {
     this.points = [pen.map(x, y)];

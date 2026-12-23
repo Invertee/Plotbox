@@ -1,5 +1,10 @@
 import { DEFAULT_ISOMETRIC, type CanvasSettings, type IsometricGlyph, type IsometricSettings, type IsometricTile, type PlotGeometry, type PlotPath, type Point, type SourcePath } from '@plotter/core';
 import { hatchSourcePath } from './vectorHatching';
+import { sketchStroke, solidInk, trimInk } from './isometricInk';
+import { cityDetails, illustrateTile, plazaArt } from './isometricDetails';
+import { blue, detailHash, green, ink } from './isometricStreet';
+import { grassSprigs } from './isometricGrass';
+import { edition, tint } from './isometricCollections';
 
 const clamp = (value: number, low: number, high: number, fallback: number) => Number.isFinite(value) ? Math.max(low, Math.min(high, value)) : fallback;
 const mod = (n: number, d: number) => ((n % d) + d) % d;
@@ -12,6 +17,9 @@ export function isometricSettings(input: Partial<IsometricSettings> = {}): Isome
   return { ...s, cells: Math.round(clamp(s.cells, 4, 40, 12)), angle: clamp(s.angle, 15, 45, 30), sourceAngle: clamp(s.sourceAngle, 15, 45, 30),
     buildingScale: clamp(s.buildingScale, 0.2, 1, 0.72), blockSize: Math.round(clamp(s.blockSize, 2, 10, 4)),
     clusterDepth: Math.round(clamp(s.clusterDepth, 1, 5, 2)), density: clamp(s.density, 0, 100, 85), districtSize: Math.round(clamp(s.districtSize, 1, 8, 2)),
+    grassCoverage: clamp(s.grassCoverage, 0, 100, 60), sketchAmount: clamp(s.sketchAmount, 0, 100, 0),
+    traffic: clamp(s.traffic, 0, 100, 50), pedestrians: clamp(s.pedestrians, 0, 100, 55),
+    harbourActivity: clamp(s.harbourActivity, 0, 100, 26), detailSeed: Math.round(clamp(s.detailSeed, 1, 999999, 17)),
     fillSpacing: clamp(s.fillSpacing, 0.15, 5, 0.65), waterCoverage: clamp(s.waterCoverage, 20, 70, 40), greenSpacesPerBlock: Math.round(clamp(s.greenSpacesPerBlock, 0, 2, 2)) };
 }
 
@@ -21,9 +29,16 @@ export function planIsometricCells(input: Partial<IsometricSettings>, min: numbe
   const s = isometricSettings(input);
   const period = s.blockSize + 1;
   const centre = s.fit === 'square' ? (s.cells - 1) / 2 : 0;
-  const lakeRadius = Math.max(1, Math.floor(s.cells * s.waterCoverage / 200));
-  const water = (u: number, v: number) => s.landscape === 'coast' ? u >= Math.round(centre + s.cells * (.5 - s.waterCoverage / 100))
-    : s.landscape === 'lake' && Math.abs(u - centre) <= lakeRadius && Math.abs(v - centre) <= lakeRadius;
+  const radius = s.cells * s.waterCoverage / 200;
+  const lakeRadius = Math.max(1, s.illustratedCity ? Math.round(radius) : Math.floor(radius));
+  const water = (u: number, v: number) => {
+    if (s.landscape === 'coast') {
+      const headland = s.illustratedCity && s.cells >= 8 ? Math.round(Math.sin((v - centre) * 8 / s.cells) * s.cells / 11) : 0;
+      return u >= Math.round(centre + s.cells * (.5 - s.waterCoverage / 100)) + headland;
+    }
+    const x = Math.abs(u - centre), y = Math.abs(v - centre);
+    return s.landscape === 'lake' && Math.max(x, y) <= lakeRadius && (!s.illustratedCity || lakeRadius < 3 || x+y <= 1.55 * lakeRadius);
+  };
   const road = (u: number, v: number) => !water(u, v) && (mod(u, period) === 0 || mod(v, period * (s.roadLayout === 'avenues' ? 2 : 1)) === 0);
   const cells: CityCell[] = [];
   for (let u = min; u <= max; u++) for (let v = min; v <= max; v++) {
@@ -223,6 +238,7 @@ export function buildIsometricScene(canvas: CanvasSettings, input: Partial<Isome
   // A selected artwork pack supplies its own gardens, coastline and vessels.
   const landCollections = new Set(selectedLand.map(g => g.collectionId).filter((id): id is string => !!id));
   const landscape = glyphs.filter(g => !s.buildingCategories.length || !landCollections.size || (g.collectionId && landCollections.has(g.collectionId)));
+  const cityWater = landscape.some(g => g.terrain === 'water' && edition(g.id) === 'city');
   const parks = landscape.filter(g => g.terrain === 'park');
   const selectedRoads = glyphs.filter(g => g.role.startsWith('road-') && (!s.roadCategories.length || s.roadCategories.includes(g.categoryId ?? '')));
   const roadCollections = new Set(selectedRoads.map(g => g.collectionId).filter((id): id is string => !!id));
@@ -238,9 +254,11 @@ export function buildIsometricScene(canvas: CanvasSettings, input: Partial<Isome
     if (g.role === 'building') maxRise = Math.max(maxRise, (bottom - top) / (right - left) * 2 * cos * s.buildingScale * Math.tan(s.angle * rad) / Math.tan(s.sourceAngle * rad));
     else maxRise = Math.max(maxRise, Math.max(0, .5 - top) * 2 * sin);
   }
-  const unit = s.fit === 'square' ? Math.min(width / (2 * cos * s.cells), height / (2 * sin * s.cells + maxRise)) : width / (2 * cos * s.cells);
+  // Leave room for the front edge of the illustrated base and loose linework.
+  const baseDepth = s.illustratedCity ? .16 : 0;
+  let unit = s.fit === 'square' ? Math.min(width / (2 * cos * s.cells + baseDepth), height / (2 * sin * s.cells + maxRise + baseDepth)) : width / (2 * cos * s.cells);
   const cx = canvas.widthMm / 2;
-  const cy = s.fit === 'square' ? canvas.heightMm / 2 + maxRise * unit / 2 - (s.cells - 1) * sin * unit : canvas.heightMm / 2;
+  let cy = s.fit === 'square' ? canvas.heightMm / 2 + (maxRise-baseDepth) * unit / 2 - (s.cells - 1) * sin * unit : canvas.heightMm / 2;
   const project = (u: number, v: number): Point => ({ x: cx + (u - v) * cos * unit, y: cy + (u + v) * sin * unit });
   const extent = Math.ceil(width / (4 * cos * unit) + height / (4 * sin * unit) + maxRise / sin + 2);
   const min = s.fit === 'square' ? 0 : -extent, max = s.fit === 'square' ? s.cells - 1 : extent;
@@ -269,6 +287,7 @@ export function buildIsometricScene(canvas: CanvasSettings, input: Partial<Isome
       }
     }
   }
+  const placedBuildings = new Map<string,string>();
   if (!s.tiles) for (const cell of planned) {
     const origin = project(cell.u, cell.v), id = `${cell.u}:${cell.v}`;
     if (origin.x < canvas.marginMm - 2 * unit || origin.x > canvas.widthMm - canvas.marginMm + 2 * unit || origin.y < canvas.marginMm - 2 * unit || origin.y > canvas.heightMm - canvas.marginMm + (maxRise + 2) * unit) continue;
@@ -281,7 +300,11 @@ export function buildIsometricScene(canvas: CanvasSettings, input: Partial<Isome
           matches.push({ glyph, rotation }); break;
         }
       }
-      const pool = landscape.filter(g => g.terrain === (s.waterFeatures && !cell.shoreMask && variant % 7 === 0 ? 'feature' : 'water'));
+      const featured = !s.illustratedCity ? variant % 7 === 0 : cityWater ? variant % 16 === 0
+        : detailHash(cell.u,cell.v,s.detailSeed) % 100 < s.harbourActivity;
+      const feature = s.waterFeatures && !cell.shoreMask && featured;
+      const pool = landscape.filter(g => g.terrain === (feature ? 'feature' : 'water') &&
+        (!feature || !s.illustratedCity || !g.id.startsWith('cityscape-') || (s.harbourActivity > 0 && s.landscape !== 'lake')));
       const fallback = landscape.filter(g => g.terrain === 'water');
       const match = matches[mod(variant, matches.length)];
       const glyph = match?.glyph ?? pool[mod(variant, pool.length)] ?? fallback[0];
@@ -295,13 +318,27 @@ export function buildIsometricScene(canvas: CanvasSettings, input: Partial<Isome
     } else if (cell.building && groups.length) {
       const group = groups[mod(cell.district, groups.length)];
       const pool = (parkCells.has(id) ? parks : buildings.filter(g => (g.categoryId ?? '') === group)).filter(g => bounds.has(g.id));
-      const glyph = pool[mod(hash ^ (hash >>> 13), pool.length)];
-      if (glyph) generated.push({ id, glyphId: glyph.id, u: cell.u, v: cell.v, rotation: 0 });
+      let glyph = pool[mod(hash ^ (hash >>> 13), pool.length)];
+      if (s.illustratedCity && glyph?.id.startsWith('cityscape-')) {
+        // Avoid twins on the same street and step the skyline down towards the viewer.
+        const neighbours = new Set([placedBuildings.get(`${cell.u-1}:${cell.v}`),placedBuildings.get(`${cell.u}:${cell.v-1}`)]);
+        const front = cell.u + cell.v > (s.fit === 'square' ? s.cells : 0);
+        const candidates = pool.filter(g => !neighbours.has(g.id) && !(front && g.id.includes('tower')));
+        glyph = candidates[detailHash(cell.u,cell.v,43) % candidates.length] ?? glyph;
+      }
+      if (glyph) {
+        placedBuildings.set(id,glyph.id);
+        generated.push({ id, glyphId: glyph.id, u: cell.u, v: cell.v, rotation: 0 });
+      }
     }
   }
   const tiles = (s.tiles ?? generated).filter(t => Number.isFinite(t.u) && Number.isFinite(t.v)).map(t => ({ ...t, rotation: mod(Math.round(t.rotation || 0), 4) })).sort((a, b) => a.u + a.v - b.u - b.v || a.u - b.u);
   const byId = new Map(glyphs.map(g => [g.id, g]));
   const tilePaths = (tile: IsometricTile): SourcePath[] => {
+    if (tile.glyphId.startsWith('@')) {
+      const artwork = plazaArt(s,project,tile);
+      if (artwork) return artwork;
+    }
     const glyph = byId.get(tile.glyphId), origin = project(tile.u, tile.v);
     if (!glyph) return directions.flatMap(([du, dv], i) => (tile.roadMask ?? 0) & (1 << i) ? [{ id: `fallback-${i}`, points: [origin, project(tile.u + du / 2, tile.v + dv / 2)], closed: false }] : []);
     if (glyph.role !== 'building') return glyph.paths.map(path => ({ ...path, points: path.points.map(p => {
@@ -318,8 +355,30 @@ export function buildIsometricScene(canvas: CanvasSettings, input: Partial<Isome
     const yScale = scale * Math.tan(s.angle * rad) / Math.tan(s.sourceAngle * rad);
     return glyph.paths.map(path => ({ ...path, points: path.points.map(p => ({ x: origin.x + (p.x - b.left - b.width / 2) * scale, y: origin.y + sin * unit * s.buildingScale + (p.y - b.bottom) * yScale })) }));
   };
-  const tileHitPolygons = (tile: IsometricTile) => glyphMasks(tilePaths(tile)).map(mask => mask.polygon);
-  return { tiles, project, unproject, tilePaths, tileHitPolygons, min, max, unit, sin, cos, byId };
+  if (s.illustratedCity && s.fit === 'square') {
+    // Centre the actual skyline, independent of tall unused library assets.
+    let rise = 0;
+    for (const t of tiles) {
+      const depth = (t.u + t.v + 1) * sin;
+      if (depth > maxRise + 1) continue;
+      if (byId.get(t.glyphId)?.terrain === 'shore' && s.waterFeatures) rise = Math.max(rise, 2.2 * sin - depth);
+      for (const path of tilePaths(t)) for (const p of path.points) rise = Math.max(rise, (cy - p.y) / unit - sin);
+    }
+    unit = Math.min(width / (2 * cos * s.cells + baseDepth), height / (2 * sin * s.cells + rise + baseDepth));
+    cy = canvas.heightMm / 2 + (rise - baseDepth) * unit / 2 - (s.cells - 1) * sin * unit;
+  }
+  const { extras, plazas, corners } = cityDetails(s,canvas,{tiles,byId,project});
+  if (plazas.length) {
+    tiles.push(...plazas);
+    tiles.sort((a,b)=>a.u+a.v-b.u-b.v || a.u-b.u);
+  }
+  for (const { glyphId } of tiles) {
+    if (glyphId.startsWith('@vendor/') || glyphId.startsWith('@plaza/')) {
+      byId.set(glyphId,{id:glyphId, name:glyphId.startsWith('@vendor/') ? 'Market stall' : 'Pocket park', role:'terrain',terrain:'park',paths:[]});
+    }
+  }
+  const tileHitPolygons = (tile: IsometricTile) => glyphMasks([...tilePaths(tile),...extras.get(tile.id)?.paths ?? []]).map(mask => mask.polygon);
+  return { tiles, project, unproject, tilePaths, tileHitPolygons, min, max, unit, sin, cos, byId, extras, corners };
 }
 
 /** One tile per cell. Dropping onto an occupied cell swaps the two tiles. */
@@ -331,21 +390,42 @@ export function moveIsometricTile(tiles: IsometricTile[], id: string, u: number,
   return tiles.map(t => t.id === id ? { ...t, u, v } : t.id === target?.id ? { ...t, u: source.u, v: source.v } : t);
 }
 
-export function generateIsometric(canvas: CanvasSettings, input: Partial<IsometricSettings>, glyphs: IsometricGlyph[], passIds = ['pass-1']): PlotGeometry {
+export function generateIsometric(canvas: CanvasSettings, input: Partial<IsometricSettings>, glyphs: IsometricGlyph[], passIds = ['pass-1'], widths: number[] = []): PlotGeometry {
   const s = isometricSettings(input);
-  const { tiles, project, tilePaths, min, max, unit, byId } = buildIsometricScene(canvas, s, glyphs);
+  const scene = buildIsometricScene(canvas, s, glyphs);
+  const { tiles, project, tilePaths, min, max, unit, byId, extras } = scene;
+  const pack = tiles.map(t=>edition(t.glyphId)).find(Boolean) ?? 'city';
+  const sketch = s.sketchAmount ? sketchStroke(s.sketchAmount, s.detailSeed) : undefined;
   const paths: PlotPath[] = [];
+  const fills: PlotPath[] = [];
   let pointCount = 0;
-  const emit = (id: string, points: Point[], layerId: string, pass: string, closed = false, masks: Occluder[] = []) => {
+  const emit = (id: string, points: Point[], layerId: string, pass: string, closed = false, masks: Occluder[] = [], solidNib = 0) => {
     if (points.length < 2) return;
     pointCount += points.length;
     if (pointCount > 2_000_000) throw new Error('This drawing is too detailed. Reduce grid cells or simplify the glyphs.');
     const visible = clipBehindMasks({ id, points, layerId, passId: passIds.includes(pass) ? pass : passIds[0] ?? 'pass-1', closed }, masks);
-    paths.push(...visible.flatMap(path => clipPath(path, canvas.marginMm, canvas.marginMm, canvas.widthMm - canvas.marginMm, canvas.heightMm - canvas.marginMm)));
+    for (const path of visible) {
+      if (solidNib && path.points !== points) {
+        path.points = trimInk(path.points, points, solidNib);
+        if (path.points.length < 2) continue;
+      }
+      if (sketch) {
+        const drawn = sketch(path.points, !!path.closed);
+        pointCount += drawn.length - path.points.length;
+        path.points = drawn;
+      }
+      const target = solidNib ? fills : paths;
+      target.push(...clipPath(path, canvas.marginMm, canvas.marginMm, canvas.widthMm - canvas.marginMm, canvas.heightMm - canvas.marginMm));
+    }
   };
   const occluders: Occluder[] = [];
   const paintGlyph = (id: string, source: SourcePath[], layer: string, fallbackPass: string) => {
-    const masks = [...occluders];
+    if (!source.length) return;
+    let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
+    for (const path of source) for (const p of path.points) {
+      left=Math.min(left,p.x); top=Math.min(top,p.y); right=Math.max(right,p.x); bottom=Math.max(bottom,p.y);
+    }
+    const masks = occluders.filter(m => m.left <= right && m.right >= left && m.top <= bottom && m.bottom >= top);
     const colourPass = (colour?: string) => s.useGlyphColours && colour ? s.colourPasses[colour] || fallbackPass : fallbackPass;
     // Later filled shapes cover earlier marks, even when assigned to different pens.
     for (let i = source.length - 1; i >= 0; i--) {
@@ -353,6 +433,10 @@ export function generateIsometric(canvas: CanvasSettings, input: Partial<Isometr
       const filled = path.closed && !!path.fill && path.fill !== 'none';
       if (filled && !path.paper && s.fillMode === 'hatch') {
         for (const [line, points] of hatchSourcePath(path, 45, s.fillSpacing).entries()) emit(`${id}-${i}-fill-${line}`, points, layer, colourPass(path.fill), false, masks);
+      } else if (filled && !path.paper && s.fillMode === 'solid') {
+        const pass = colourPass(path.fill);
+        const nib = clamp(widths[Math.max(0,passIds.indexOf(pass))] ?? 0.3, 0.1, 2, 0.3);
+        for (const [line, run] of solidInk(path,nib).entries()) emit(`${id}-${i}-solid-${line}`,run,layer,pass,false,masks,nib);
       }
       if (path.stroke !== 'none') emit(`${id}-${i}`, path.points, layer, colourPass(path.stroke), path.closed, masks);
       // Outline mode still needs visible boundaries for fill-only coloured shapes.
@@ -364,11 +448,18 @@ export function generateIsometric(canvas: CanvasSettings, input: Partial<Isometr
     const glyph = byId.get(tile.glyphId);
     const road = glyph?.role.startsWith('road-') || (!glyph && !!tile.roadMask);
     const layer = road ? 'iso-roads' : glyph?.role === 'terrain' ? 'iso-terrain' : 'iso-buildings';
-    const transformed = tilePaths(tile);
-    paintGlyph(road ? `road-${tile.id}` : `building-${tile.id}-${tile.glyphId}`, transformed, layer, road ? s.roadPassId : s.buildingPassId);
+    const extra = extras.get(tile.id);
+    if (extra) {
+      paintGlyph(`${extra.name}-${tile.id}`, extra.paths, road ? layer : 'iso-terrain', road ? s.roadPassId : s.buildingPassId);
+      occluders.push(...glyphMasks(extra.paths));
+    }
+    const base = tilePaths(tile);
+    const transformed = s.illustratedCity && glyph ? illustrateTile(s,project,tile,glyph,base,scene.corners.get(tile.id)) : base;
+    const id = tile.glyphId.startsWith('@vendor/') ? `vendor-${tile.id}` : road ? `road-${tile.id}` : `building-${tile.id}-${tile.glyphId}`;
+    paintGlyph(id, transformed, layer, road ? s.roadPassId : s.buildingPassId);
     occluders.push(...glyphMasks(transformed));
   }
-  if (s.algorithm === 'city' && tiles.some(tile => tile.roadMask || byId.get(tile.glyphId)?.role.startsWith('road-'))) {
+  if (s.algorithm === 'city' && (s.groundSurface === 'meadow' || tiles.some(tile => tile.roadMask || byId.get(tile.glyphId)?.role.startsWith('road-')))) {
     // The glyph aprons are intentionally inset. Draw the selected ground surface
     // in the exposed space; opaque buildings, streets and water mask it below.
     const waterTiles = new Set(tiles.filter(tile => {
@@ -384,17 +475,25 @@ export function generateIsometric(canvas: CanvasSettings, input: Partial<Isometr
     const pavementColour = roadPaths.find(path => path.closed && path.fill && path.fill !== 'none' && !path.paper)?.fill
       ?? roadPaths.find(path => path.stroke && /^#[0-9a-f]{6}$/i.test(path.stroke))?.stroke;
     const pavementPass = s.useGlyphColours && pavementColour ? s.colourPasses[pavementColour] || s.roadPassId : s.roadPassId;
-    const grassPass = s.useGlyphColours ? s.colourPasses['#7d9e86'] || s.gridPassId : s.gridPassId;
+    const grassPass = s.useGlyphColours ? s.colourPasses[tint(pack,green)] || s.gridPassId : s.gridPassId;
+    const streets = new Set(tiles.filter(t => t.roadMask || byId.get(t.glyphId)?.role.startsWith('road-')).map(t=>`${t.u}:${t.v}`));
     // Outline-only road collections need broad paving slabs, not a dense mesh
     // between their buildings. Filled collections retain their finer paving.
     const inkFilledRoads = roadPaths.some(path => path.closed && path.fill && path.fill !== 'none' && !path.paper);
-    const joints = inkFilledRoads ? Math.max(2, Math.min(8, Math.round(unit / 3))) : 1;
+    const joints = s.illustratedCity ? 2 : inkFilledRoads ? Math.max(2, Math.min(8, Math.round(unit / 3))) : 1;
     for (const cell of planIsometricCells(s, min, max)) {
-      if (cell.water || waterTiles.has(`${cell.u}:${cell.v}`)) continue;
+      const id = `${cell.u}:${cell.v}`;
+      if ((!s.tiles && cell.water) || waterTiles.has(id)) continue;
       const centre = project(cell.u, cell.v);
       if (centre.x < canvas.marginMm - 2 * unit || centre.x > canvas.widthMm - canvas.marginMm + 2 * unit || centre.y < canvas.marginMm - 2 * unit || centre.y > canvas.heightMm - canvas.marginMm + 2 * unit) continue;
+      if (s.groundSurface === 'meadow') {
+        if (streets.has(id)) continue;
+        const marks = grassSprigs(project,cell.u,cell.v,unit,s.grassCoverage,s.detailSeed);
+        for (const [i,mark] of marks.entries()) emit(`sprig-${id}-${i}`,mark,'iso-terrain',grassPass,false,occluders);
+        continue;
+      }
       if (s.groundSurface === 'grass') {
-        if (cell.roadMask) continue;
+        if (streets.has(id)) continue;
         // A single direction of widely spaced hatching tints the lawn without
         // recreating the square pavement joints beneath the buildings.
         for (let i = 0; i < 6; i++) {
@@ -423,5 +522,24 @@ export function generateIsometric(canvas: CanvasSettings, input: Partial<Isometr
     emit(`grid-u-${i}`, [project(i - 0.5, min - 0.5), project(i - 0.5, max + 0.5)], 'iso-grid', s.gridPassId, false, occluders);
     emit(`grid-v-${i}`, [project(min - 0.5, i - 0.5), project(max + 0.5, i - 0.5)], 'iso-grid', s.gridPassId, false, occluders);
   }
-  return { paths, generator: `isometric.${s.algorithm}`, generatedAt: new Date().toISOString() };
+  if (s.illustratedCity && s.fit === 'square') {
+    const coast = new Set(tiles.filter(t => ['shore','feature','water'].includes(byId.get(t.glyphId)?.terrain ?? '')).map(t=>`${t.u}:${t.v}`));
+    for (const axis of [0,1]) for (const side of [-1,1]) for (let i=0; i<s.cells; i++) {
+      const edge = side < 0 ? 0 : s.cells-1;
+      const wet = coast.has(axis ? `${i}:${edge}` : `${edge}:${i}`);
+      // Just outside the opaque water and street tiles so their masks do not erase the rim.
+      const at = (t:number) => axis ? project(i+t,edge+side*0.501) : project(edge+side*0.501,i+t);
+      const a=at(-0.5), b=at(0.5);
+      const pass = (s.useGlyphColours && s.colourPasses[tint(pack,wet ? blue : ink)]) || s.gridPassId;
+      const layer=wet ? 'iso-terrain' : 'iso-roads';
+      const key=`edge-${axis}-${side}-${i}`;
+      emit(key,[a,b],layer,pass,false,occluders);
+      if(side>0){
+        const drop = Math.min(unit*0.13, 2.5, canvas.heightMm-canvas.marginMm-project(max+.5,max+.5).y);
+        if(drop>0.5)emit(key+'-lip',[a,{x:a.x,y:a.y+drop},{x:b.x,y:b.y+drop},...(i===max && !axis?[b]:[])],layer,pass,false,occluders);
+      }
+    }
+  }
+  // Draw the key lines over the colour in previews. Export still honours the user's pass order.
+  return { paths: fills.concat(paths), generator: `isometric.${s.algorithm}`, generatedAt: new Date().toISOString() };
 }

@@ -43,5 +43,19 @@ it('reports stages while rendering generative, vector and raster previews in the
     const copies = offset.paths.filter((path: PlotPath) => path.passId === passIds[1]);
     expect(copies).toHaveLength(1);
     expect(copies[0].points).toEqual([{ x: 96.7, y: 73.5 }, { x: 106, y: 73.5 }, { x: 198, y: 73.5 }]);
+
+    const layered = await run('generative', 'generative.turtle', {
+      passIds: ['main', 'small', 'other'],
+      settings: { script: 'turtle.penup(); turtle.goto(-150, 0); turtle.pendown(); turtle.goto(150, 0);' },
+      turtlePlacement: { ...turtlePlacement, drawings: {
+        small: { source: 'copy', scalePercent: 50, offsetXmm: 2, offsetYmm: -1 },
+        other: { source: 'script', script: 'const t = new Turtle(); t.goto(0, 25); t.goto(0, 50);',
+          ignoreFirstDraw: true, scalePercent: 200, offsetXmm: -10, offsetYmm: 0 },
+      } },
+    });
+    expect(layered.paths.map((path: PlotPath) => path.passId)).toEqual(['main', 'small', 'other']);
+    // The copy brings the original off-page endpoints back into view.
+    expect(layered.paths[1].points).toEqual([{ x: 37.25, y: 73 }, { x: 176.75, y: 73 }]);
+    expect(layered.paths[2].points).toEqual([{ x: 95, y: 105 }, { x: 95, y: 136 }]);
   } finally { vi.unstubAllGlobals(); }
 });

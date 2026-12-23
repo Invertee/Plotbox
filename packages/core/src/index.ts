@@ -203,7 +203,8 @@ export interface IsometricSettings {
   density: number;
   districtSize: number;
   showGrid: boolean;
-  groundSurface: 'pavement' | 'grass';
+  groundSurface: 'pavement' | 'grass' | 'meadow';
+  grassCoverage: number;
   buildingCategories: string[];
   roadCategories: string[];
   buildingPassId: string;
@@ -211,8 +212,15 @@ export interface IsometricSettings {
   gridPassId: string;
   useGlyphColours: boolean;
   colourPasses: Record<string, string>;
-  fillMode: 'outline' | 'hatch';
+  fillMode: 'outline' | 'hatch' | 'solid';
   fillSpacing: number;
+  sketchAmount: number;
+  illustratedCity: boolean;
+  traffic: number;
+  pedestrians: number;
+  vendors: boolean;
+  harbourActivity: number;
+  detailSeed: number;
   landscape: 'city' | 'coast' | 'lake';
   waterCoverage: number;
   waterFeatures: boolean;
@@ -224,9 +232,10 @@ export interface IsometricSettings {
 export const DEFAULT_ISOMETRIC: IsometricSettings = {
   algorithm: 'city', fit: 'square', cells: 12, angle: 30, sourceAngle: 30,
   buildingScale: 0.72, blockSize: 4, roadLayout: 'blocks', clusterDepth: 2,
-  density: 85, districtSize: 2, showGrid: false, groundSurface: 'pavement',
+  density: 85, districtSize: 2, showGrid: false, groundSurface: 'pavement', grassCoverage: 60,
   buildingCategories: [], roadCategories: [], buildingPassId: 'pass-1', roadPassId: 'pass-1', gridPassId: 'pass-2',
   useGlyphColours: true, colourPasses: {}, fillMode: 'hatch', fillSpacing: 0.65,
+  sketchAmount: 0, illustratedCity: false, traffic: 50, pedestrians: 55, vendors: true, harbourActivity: 26, detailSeed: 17,
   landscape: 'city', waterCoverage: 40, waterFeatures: true,
   greenSpacesPerBlock: 2, treeLinedStreets: true,
 };
@@ -403,6 +412,15 @@ export const DEFAULT_RASTER_PLACEMENT: RasterPlacementSettings = {
   offsetYmm: 0,
 };
 
+export interface TurtlePassDrawing {
+  source: 'copy' | 'script';
+  script?: string;
+  ignoreFirstDraw?: boolean;
+  scalePercent: number;
+  offsetXmm: number;
+  offsetYmm: number;
+}
+
 /** Controls how TurtleToy's 200 × 200 logical drawing space maps to the drawable paper area. */
 export interface TurtlePlacementSettings {
   fit: 'contain' | 'cover' | 'stretch';
@@ -412,6 +430,16 @@ export interface TurtlePlacementSettings {
   secondPass: boolean;
   secondPassOffsetXmm: number;
   secondPassOffsetYmm: number;
+  drawings?: Record<string, TurtlePassDrawing>;
+}
+
+// Resolve old offset projects by position once, then keep each drawing tied to
+// its own physical pass even when another pen is removed.
+export function turtleDrawings(placement: TurtlePlacementSettings, secondId?: string): Record<string, TurtlePassDrawing> {
+  if (placement.drawings) return placement.drawings;
+  if (!placement.secondPass || !secondId) return {};
+  return { [secondId]: { source: 'copy', scalePercent: 100,
+    offsetXmm: placement.secondPassOffsetXmm, offsetYmm: placement.secondPassOffsetYmm } };
 }
 
 export const DEFAULT_TURTLE_PLACEMENT: TurtlePlacementSettings = {

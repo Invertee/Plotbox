@@ -3,6 +3,8 @@ import type { ProjectMode, ProjectState, TerrainData, ReliefSettings, PlotLayer,
 import { calculateImagePlacement, drawableBounds, type Bounds } from '@plotter/geometry';
 import { generateRelief, generateIsometric, addPaintPressure, generateSpiroglyph, generateSpiralBlocks, generateScanlines, generateColourSeparation, generateColourTonalAreaFill, generateScribbleColourUnderlay, generateTonalAreaFill, traceRasterContours, generateContinuousScribble, generateStraightLinePortrait } from '@plotter/algorithms';
 import { turtleDraw } from 'turtletoy';
+import { turtleDrawings, type TurtlePassDrawing } from '@plotter/core';
+import { tonalStipple } from '@plotter/algorithms';
 
 import { FACE_GENERATOR, generateFaces, GLYPHSCAPE, generateGlyphscape, TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
 import { generateAlgorithm, generateVectorLayers, generateMapTitle, generateMapAnnotations, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, generateLinearBlocks } from '@plotter/algorithms';
@@ -371,6 +373,15 @@ function rasterGeometry(job: Job): PlotGeometry {
       row += 1;
     }
   } else if (job.algorithmId === 'raster.stipple') {
+    if (job.settings.distribution !== 'scatter') {
+      const penId = job.passes.find(p => p.id === primary)?.penId;
+      const dots = tonalStipple({
+        luminance, width, height, bounds, placement, threshold, passId: primary, settings: job.settings,
+        nib: job.pens.find(p => p.id === penId)?.widthMm ?? 0.3,
+        progress: (value, stage) => progress(job.jobId, value, stage),
+      });
+      return { generator: job.algorithmId, generatedAt: new Date().toISOString(), paths: dots };
+    }
     const random = mulberry32(numberSetting(job.settings, 'seed', 482923));
     const count = numberSetting(job.settings, 'count', 3500);
     const markSize = numberSetting(job.settings, 'markSize', 0.5);
@@ -450,87 +461,79 @@ function clipLine(start: Point, end: Point, bounds: Bounds): [Point, Point] | un
 
 function turtleGeometry(job: Job): PlotGeometry {
   const bounds = drawableBounds(job.canvas.widthMm, job.canvas.heightMm, job.canvas.marginMm);
-  const buildStrokes = (passId: string, prefix: string) => {
+  const placement = job.turtlePlacement;
+  const drawings = turtleDrawings(placement, job.passIds[1]);
+  const width = bounds.maxX - bounds.minX;
+  const height = bounds.maxY - bounds.minY;
+  const fit = placement.fit === 'cover' ? Math.max(width, height) : Math.min(width, height);
+  const scale = Math.max(0.01, placement.scalePercent / 100) / 200;
+  const sx = (placement.fit === 'stretch' ? width : fit) * scale;
+  const sy = (placement.fit === 'stretch' ? height : fit) * scale;
+  const cx = (bounds.minX + bounds.maxX) / 2 + placement.offsetXmm;
+  const cy = (bounds.minY + bounds.maxY) / 2 + placement.offsetYmm;
+  const primary: TurtlePassDrawing = {
+    source: 'script', script: String(job.settings.script ?? ''), ignoreFirstDraw: job.settings.ignoreFirstDraw === true,
+    scalePercent: 100, offsetXmm: 0, offsetYmm: 0,
+  };
+  const output = (passId: string, index: number, drawing: TurtlePassDrawing) => {
     const paths: PlotPath[] = [];
+    const prefix = index ? 'turtle-pass-' + index : 'turtle';
+    const factor = Math.max(0.01, drawing.scalePercent / 100);
+    const project = (x: number, y: number) => ({
+      x: cx + x * sx * factor + drawing.offsetXmm,
+      y: cy + y * sy * factor + drawing.offsetYmm,
+    });
     let current: Point[] = [];
+    let skip = drawing.source === 'copy' ? primary.ignoreFirstDraw : drawing.ignoreFirstDraw;
     const flush = () => {
-      if (current.length > 1) paths.push({ id: `${prefix}-${paths.length}`, points: current, passId, layerId: 'layer-1' });
+      if (current.length > 1) paths.push({ id: prefix + '-' + paths.length, points: current, passId, layerId: 'layer-1' });
       current = [];
     };
-    const append = (start: Point, end: Point, onBreak?: () => void) => {
+    const line = (x1: number, y1: number, x2: number, y2: number) => {
+      const a = project(x1, y1), b = project(x2, y2);
+      if (![a.x, a.y, b.x, b.y].every(Number.isFinite)) return flush();
+      const segment = clipLine(a, b, bounds);
+      if (!segment) return flush();
+      const [start, end] = segment;
       if (Math.hypot(end.x - start.x, end.y - start.y) <= 0.001) return;
-      const previous = current[current.length - 1];
+      if (skip) { skip = false; return; }
+      const previous = current.at(-1);
       if (!previous || Math.hypot(previous.x - start.x, previous.y - start.y) > 0.001) {
         flush();
-        onBreak?.();
         current = [start];
       }
       current.push(end);
     };
-    return { append, flush, paths };
+    return { index, drawing, line, paths, flush };
   };
-  const primary = buildStrokes(job.passIds[0] ?? 'pass-1', 'turtle');
-  const secondPassId = job.turtlePlacement.secondPass ? job.passIds[1] : undefined;
-  const secondary = secondPassId ? buildStrokes(secondPassId, 'turtle-offset') : undefined;
-  const dx = job.turtlePlacement.secondPassOffsetXmm;
-  const dy = job.turtlePlacement.secondPassOffsetYmm;
-  const shifted = (point: Point): Point => ({ x: point.x + dx, y: point.y + dy });
-  const flush = () => { primary.flush(); secondary?.flush(); };
-  const width = bounds.maxX - bounds.minX;
-  const height = bounds.maxY - bounds.minY;
-  const scalePercent = Math.max(0.01, job.turtlePlacement.scalePercent / 100);
-  const containScale = Math.min(width, height) / 200;
-  const coverScale = Math.max(width, height) / 200;
-  const scaleX = (job.turtlePlacement.fit === 'stretch' ? width / 200 : job.turtlePlacement.fit === 'cover' ? coverScale : containScale) * scalePercent;
-  const scaleY = (job.turtlePlacement.fit === 'stretch' ? height / 200 : job.turtlePlacement.fit === 'cover' ? coverScale : containScale) * scalePercent;
-  const centreX = (bounds.minX + bounds.maxX) / 2;
-  const centreY = (bounds.minY + bounds.maxY) / 2;
-  const ignoreFirstDraw = job.settings.ignoreFirstDraw === true;
-  let drawCount = 0;
-  const toPage = (x: number, y: number): Point => ({
-    x: centreX + x * scaleX + job.turtlePlacement.offsetXmm,
-    y: centreY + y * scaleY + job.turtlePlacement.offsetYmm,
+  const outputs = [output(job.passIds[0] ?? 'pass-1', 0, primary)];
+  job.passIds.slice(1).forEach((id, i) => {
+    const drawing = drawings[id];
+    if (drawing) outputs.push(output(id, i + 1, drawing));
   });
-  const appendLine = (x1: number, y1: number, x2: number, y2: number) => {
-    const startOnPage = toPage(x1, y1);
-    const endOnPage = toPage(x2, y2);
-    // Some TurtleToy scripts deliberately finish by moving to an undefined or
-    // infinite coordinate. Letting that reach clipping creates a NaN point,
-    // which is persisted as null and appears as a line to the page origin.
-    if (![startOnPage.x, startOnPage.y, endOnPage.x, endOnPage.y].every(Number.isFinite)) {
-      flush();
-      return;
+  // Broadcast the raw lines from one run to all linked copies. Random drawings
+  // stay registered, and a smaller copy can recover areas beyond the page.
+  const copies = outputs.filter(out => out.drawing.source === 'copy');
+  const scripts = outputs.filter(out => out.drawing.source === 'script');
+  scripts.forEach((out, i) => {
+    progress(job.jobId, 0.15 + 0.75 * i / scripts.length, 'Executing TurtleToy pass ' + (out.index + 1));
+    const targets = out.index ? [out] : [out, ...copies];
+    let script = out.drawing.script ?? '';
+    if (/\bturtle\s*\./.test(script) && !/\bnew\s+Turtle\s*\(/.test(script)) script = 'const turtle = new Turtle();\n' + script;
+    try {
+      let executionError: unknown;
+      turtleDraw(script, {
+        maxSteps: 250_000,
+        onDrawLine: (x1, y1, x2, y2) => { for (const target of targets) target.line(x1, y1, x2, y2); },
+        onStepError: error => { executionError = error; },
+      });
+      if (executionError) throw executionError;
+    } catch (error) {
+      throw new Error('TurtleToy pass ' + (out.index + 1) + ' — ' + (error instanceof Error ? error.message : String(error)));
     }
-    const clipped = clipLine(startOnPage, endOnPage, bounds);
-    if (!clipped) { flush(); return; }
-    const [start, end] = clipped;
-    // TurtleToy can emit setup moves that are outside the page or have no
-    // length.  They are not visible drawing, so they must not consume the
-    // "ignore first draw line" option.
-    if (Math.hypot(end.x - start.x, end.y - start.y) <= 0.001) return;
-    if (ignoreFirstDraw && drawCount++ === 0) return;
-    primary.append(start, end, secondary?.flush);
-    if (secondary && Number.isFinite(dx) && Number.isFinite(dy)) {
-      // Copy the accepted stroke so both passes use the same script run and omit the same setup moves.
-      const offsetSegment = clipLine(shifted(start), shifted(end), bounds);
-      if (offsetSegment) secondary.append(...offsetSegment);
-      else secondary.flush();
-    }
-  };
-  progress(job.jobId, 0.2, 'Executing TurtleToy code');
-  let script = String(job.settings.script ?? '');
-  // Preserve projects created with Plotbox's original single-turtle compatibility API.
-  if (/\bturtle\s*\./.test(script) && !/\bnew\s+Turtle\s*\(/.test(script)) script = `const turtle = new Turtle();\n${script}`;
-  let executionError: unknown;
-  turtleDraw(script, {
-    maxSteps: 250_000,
-    onDrawLine: appendLine,
-    onStepError: (error) => { executionError = error; },
   });
-  if (executionError) throw executionError;
-  flush();
-  const paths = secondary ? primary.paths.concat(secondary.paths) : primary.paths;
-  return { generator: job.algorithmId, paths, generatedAt: new Date().toISOString() };
+  outputs.forEach(out => out.flush());
+  return { generator: job.algorithmId, paths: outputs.flatMap(out => out.paths), generatedAt: new Date().toISOString() };
 }
 
 async function render(job: Job): Promise<PlotGeometry> {
@@ -553,7 +556,11 @@ async function render(job: Job): Promise<PlotGeometry> {
   }
   if (mode === 'isometric') {
     progress(jobId, 0, 'Projecting isometric geometry');
-    return generateIsometric(canvas, job.isometric ?? {}, job.isometricGlyphs ?? [], passIds);
+    const widths = passIds.map(id => {
+      const pass = job.passes.find(p => p.id === id);
+      return job.pens.find(pen => pen.id === pass?.penId)?.widthMm ?? 0.3;
+    });
+    return generateIsometric(canvas, job.isometric ?? {}, job.isometricGlyphs ?? [], passIds, widths);
   }
   if (algorithmId.startsWith('raster.')) return rasterGeometry(job);
   if (algorithmId === 'generative.turtle') return turtleGeometry(job);

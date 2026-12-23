@@ -3,6 +3,7 @@ import { Ban, Shuffle } from 'lucide-react';
 import type { ProjectState } from '@plotter/core';
 import { FACE_GENERATOR, FACE_PIECES, algorithmDefaults, faceEdits, faceLayout, facePiecePreview, type FaceEdit, type FaceTile } from '@plotter/algorithms';
 import { NumberInput } from './NumberInput';
+import { FACE_INKS, faceAccents } from '@plotter/algorithms';
 
 type Settings = ProjectState['algorithmSettings'];
 type Piece = typeof FACE_PIECES[number]['key'];
@@ -101,7 +102,9 @@ export function FacePanel({ state, onChange, face, onDone }: {
       <button className="button quiet" disabled={!edits[face.id]} onClick={resetFace}>Reset this face</button>
     </>;
   }
-  const passes = settings.colourMode === 'single' ? state.passes.slice(0, 1) : state.passes;
+  const coloured = faceAccents(settings);
+  const passes = coloured ? state.passes.filter(pass => pass.id === 'face-outline')
+    : settings.colourMode === 'single' ? state.passes.slice(0, 1) : state.passes;
   const width = passes.length ? Math.max(...passes.map(pass => state.pens.find(pen => pen.id === pass.penId)?.widthMm ?? 0.3)) : 0.3;
   const crowd = Math.round((state.canvas.widthMm - 2 * state.canvas.marginMm) / Math.max(24, width * 60));
   const numberInput = (key: string, value: number) => {
@@ -137,10 +140,26 @@ export function FacePanel({ state, onChange, face, onDone }: {
         <span><span>{label}</span><output>{settings[key]}{unit}</output></span>
         <input type="range" aria-label={label} min={min} max={max} step={step} value={Number(settings[key])} onChange={event => change({ [key]: Number(event.target.value) })} />
       </label>)}
+    <fieldset className="source-placement">
+      <legend>Bold accents</legend>
+      <div className="face-caption">
+        <button className="button quiet compact-button" onClick={() => change({ colourHats: !coloured, colourEyes: !coloured, colourAccessories: !coloured })}>
+          {coloured ? 'Clear colours' : 'Colour all'}
+        </button>
+        <div className="face-inks">{FACE_INKS.map(ink => {
+          const pen = state.pens.find(p => p.id === ink.id) ?? ink;
+          return <span key={ink.id} title={pen.name} style={{ background: pen.color }} />;
+        })}</div>
+      </div>
+      {['colourHats', 'colourEyes', 'colourAccessories'].map(key =>
+        <label key={key} className="check-field"><input type="checkbox" checked={!!settings[key]}
+          onChange={event => change({ [key]: event.target.checked })} /> {controls[key]!.label}</label>)}
+      <small>Fill hats, eyes, glasses, earrings and cheek details. Black outlines plot last. Edit inks in Pens &amp; passes.</small>
+    </fieldset>
     <PiecePicker settings={settings} change={change} single={count === 1} />
-    <label>Pen passes<select value={String(settings.colourMode)} onChange={event => change({ colourMode: event.target.value })}>
+    {!coloured && <label>Pen passes<select value={String(settings.colourMode)} onChange={event => change({ colourMode: event.target.value })}>
       {controls.colourMode!.options!.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-    </select></label>
+    </select></label>}
     <p className="panel-copy">Use a 0.2–0.5 mm fineliner. Fine details adapt to the width set in Pens &amp; passes.</p>
   </>;
 }

@@ -259,6 +259,8 @@ textarea { resize: vertical; font: 11px/1.45 DM Mono, monospace; }
 .face-layout .field-row { margin: 0; }
 .face-caption { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
 .face-caption span { font: 10px DM Mono, monospace; color: var(--muted); }
+.face-inks { display: flex; gap: 4px; }
+.face-inks span { width: 16px; height: 16px; border-radius: 50%; }
 .face-caption button { background: none; border: 0; color: var(--green); padding: 2px 0 2px 8px; font-size: 11px; font-weight: 600; cursor: pointer; }
 .face-caption button:disabled { color: var(--muted); cursor: default; opacity: .65; }
 .face-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
@@ -317,6 +319,8 @@ textarea { resize: vertical; font: 11px/1.45 DM Mono, monospace; }
 .annotation-settings .field-row { margin: 0; }
 .empty-annotation { margin: 2px 0; padding: 12px; border: 1px dashed #c8c9c1; border-radius: 6px; color: var(--muted); font-size: 10px; text-align: center; }
 .range-field > span { display: flex; justify-content: space-between; }
+.range-field > span:has(input[type=number]) { align-items: center; }
+.range-field > span input[type=number] { width: 78px; height: 30px; }
 .range-field output { color: var(--ink); font: 10px DM Mono, monospace; }
 input[type=range] { height: 4px; padding: 0; accent-color: var(--green); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
@@ -516,6 +520,6 @@ input[type=range] { height: 4px; padding: 0; accent-color: var(--green); }
 .gs-library button:hover, .gs-library [aria-pressed=true] { border-color: var(--green); background: #eaf1e0; }
 .gs-library svg { height: auto; max-height: 44px; max-width: 60px; width: auto; }
 .gs-pin .button { flex: 1; }
-.gs-stage { container-type: size; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-.gs-stage .paper { min-width: 0; min-height: 0; height: auto; }
-.gs-stage .paper.gs-placing { cursor: crosshair; }
+.fit-paper-stage { container-type: size; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.fit-paper-stage .paper { min-width: 0; min-height: 0; height: auto; }
+.fit-paper-stage .paper.gs-placing { cursor: crosshair; }

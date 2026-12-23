@@ -3,6 +3,7 @@ import { drawableBounds } from '@plotter/geometry';
 import type { AlgorithmDefinition, ControlDefinition } from '../index';
 import { tileRandom } from '../tileRandom';
 import { drawFace } from './drawFace';
+import { faceInk } from './accents';
 import { Pen } from './ink';
 import { hair } from './hair';
 import { hats } from './hats';
@@ -57,6 +58,16 @@ export function facePiecePreview(key: Part, name: string) {
 }
 
 const maxCount = 36;
+export const FACE_INKS = [
+  { id: 'face-red', name: 'Vermilion', color: '#ef382b' },
+  { id: 'face-blue', name: 'Cobalt', color: '#145fea' },
+  { id: 'face-yellow', name: 'Marigold', color: '#ffba00' },
+  { id: 'face-outline', name: 'Black outlines', color: '#121214' },
+];
+export function faceAccents(settings: Settings) {
+  return !!(settings.colourHats || settings.colourEyes || settings.colourAccessories);
+}
+
 export const FACE_GENERATOR: AlgorithmDefinition = {
   id: 'generative.face-generator', name: 'Face generator', group: 'generative', worker: true,
   controls: [
@@ -70,6 +81,9 @@ export const FACE_GENERATOR: AlgorithmDefinition = {
     { key: 'hatChance', label: 'Hats', type: 'range', min: 0, max: 100, step: 5, unit: '%', default: 35 },
     { key: 'glassesChance', label: 'Glasses', type: 'range', min: 0, max: 100, step: 5, unit: '%', default: 20 },
     { key: 'cheekChance', label: 'Cheek details', type: 'range', min: 0, max: 100, step: 5, unit: '%', default: 25 },
+    { key: 'colourHats', label: 'Colour hats', type: 'boolean', default: false },
+    { key: 'colourEyes', label: 'Colour eyes', type: 'boolean', default: false },
+    { key: 'colourAccessories', label: 'Colour accessories', type: 'boolean', default: false },
     { key: 'colourMode', label: 'Pen passes', type: 'select', default: 'single', options: [
       { value: 'single', label: 'First pen' }, { value: 'faces', label: 'Cycle by face' },
       { value: 'columns', label: 'Cycle by column' }, { value: 'random', label: 'Random by face' },
@@ -206,6 +220,10 @@ export function generateFaces(
   penWidths: number[] = [],
 ): PlotGeometry {
   const paths: PlotPath[] = [];
+  const fills: PlotPath[] = [];
+  const accents = faceAccents(settings) && passIds.length > 1;
+  const outline = passIds.indexOf('face-outline');
+  const palette = outline < 0 ? passIds.slice(0, -1) : passIds.filter(id => id !== 'face-outline' && FACE_INKS.some(p => p.id === id));
   const tiles = faceTiles(canvas, settings);
   const exaggeration = numeric(settings, 'exaggeration') / 100;
   const seed = numeric(settings, 'seed');
@@ -213,7 +231,7 @@ export function generateFaces(
     const scale = width / 100;
     const pass = settings.colourMode === 'columns' ? column : settings.colourMode === 'faces' ? index
       : settings.colourMode === 'random' ? Math.floor(tileRandom(seed, column, row, 3) * passIds.length) : 0;
-    const passIndex = pass % Math.max(1, passIds.length);
+    const passIndex = accents ? (outline < 0 ? passIds.length - 1 : outline) : pass % Math.max(1, passIds.length);
     const passId = passIds[passIndex] ?? 'pass-1';
     const penWidth = penWidths[passIndex] ?? Number(settings.penWidthMm);
     const nib = Number.isFinite(penWidth) && penWidth > 0 ? penWidth : 0.3;
@@ -221,15 +239,28 @@ export function generateFaces(
       top: hats[pieces.hat] ?? hair[pieces.hair]!, ears: ears[pieces.ears]!, chin: chins[pieces.chin]!,
       eyes: eyes[pieces.eyes]!, brows: brows[pieces.brows]!, glasses: frames[pieces.glasses],
       nose: noses[pieces.nose]!, mouth: mouths[pieces.mouth]!, cheeks: cheeks[pieces.cheeks],
-    }, salt => tileRandom(faceSeed, column, row, salt), { height: height / scale, scale, nib: nib / scale, exaggeration });
-    strokes.forEach(({ points, closed }, i) => {
-      paths.push({
-        id: `${id}-${i}`, layerId: 'layer-1', channel: id, passId, closed, preserveGaps: true,
-        points: points.map(({ x, y }) => ({ x: centre + x * scale, y: top + y * scale })),
+    }, salt => tileRandom(faceSeed, column, row, salt), {
+      height: height / scale, scale, nib: nib / scale, exaggeration,
+      colourHat: accents && !!settings.colourHats && pieces.hat !== 'none',
+    });
+    const colour = Math.floor(tileRandom(faceSeed, column, row, 100) * palette.length);
+    let line = 0;
+    strokes.forEach((stroke, strokeIndex) => {
+      const points = stroke.points.map(({ x, y }) => ({ x: centre + x * scale, y: top + y * scale }));
+      const common = { layerId: 'layer-1', channel: id, preserveGaps: true };
+      if (!stroke.fillOnly) paths.push({ ...common, id: `${id}-${line++}`, passId, closed: stroke.closed, points });
+      const part = stroke.accent;
+      if (!accents || !part || !palette.length) return;
+      const offset = part === 'hat' ? 0 : part === 'eye' ? 1 : 2;
+      if (![settings.colourHats, settings.colourEyes, settings.colourAccessories][offset]) return;
+      const ink = palette[(colour + offset) % palette.length]!;
+      const fillWidth = penWidths[passIds.indexOf(ink)] ?? 0.45;
+      faceInk(stroke, points, width, fillWidth, pieces.glasses !== 'none').forEach((run, i) => {
+        fills.push({ ...common, id: `${id}-${part}-${strokeIndex}-${i}`, passId: ink, points: run, closed: false });
       });
     });
     if (column === 0) onProgress?.(index / tiles.length, 'Drawing faces');
   });
   onProgress?.(1, 'Drawing faces');
-  return { generator: FACE_GENERATOR.id, generatedAt: new Date().toISOString(), paths };
+  return { generator: FACE_GENERATOR.id, generatedAt: new Date().toISOString(), paths: fills.concat(paths) };
 }

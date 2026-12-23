@@ -15,7 +15,7 @@ export function cyberpunkGelPreset(state: ProjectState): Partial<ProjectState> {
     algorithmId: `isometric.${s.algorithm}`,
     isometric: {
       ...s, buildingCategories: [CYBERPUNK_GEL_CATEGORY], roadCategories: [CYBERPUNK_GEL_CATEGORY],
-      useGlyphColours: true, fillMode: 'outline', showGrid: false, groundSurface: 'pavement', colourPasses,
+      useGlyphColours: true, fillMode: 'outline', illustratedCity: true, sketchAmount: 36, showGrid: false, groundSurface: 'pavement', colourPasses,
       buildingPassId: pen(0), roadPassId: pen(2), gridPassId: pen(3),
       // A hand-arranged original city can change edition without losing any
       // placements, views or road connections. Unrelated custom tiles stay put.

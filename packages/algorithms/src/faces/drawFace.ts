@@ -1,11 +1,13 @@
 import type { FaceParts } from './index';
 import { Pen, type Stroke } from './ink';
+import { hatRegion } from './accents';
 
 interface FaceOptions {
   height: number;
   scale: number;
   nib: number;
   exaggeration: number;
+  colourHat?: boolean;
 }
 
 type Random = (salt: number) => number;
@@ -40,7 +42,11 @@ function drawFeatures(p: Pen, parts: FaceParts, random: Random, exaggeration: nu
     const skew = side * vary(9);
     const eyeStart = p.strokes.length;
     parts.eyes(eye.at(0, 0, eyeSize, eyeHeight * (1 + 0.12 * skew), tilt * 0.1), side * gaze, side < 0);
+    const iris = p.strokes[eyeStart];
+    if (iris) iris.accent = 'eye';
+    const frameStart = p.strokes.length;
     glasses?.(eye.at(0, 0, 1, 1.14));
+    if (glasses && p.strokes[frameStart]) p.strokes[frameStart]!.accent = 'frame';
     const eyeBox = extent(p.strokes.slice(eyeStart));
     lowestEye = Math.max(lowestEye, eyeBox.max);
     const browStart = p.strokes.length;
@@ -60,7 +66,11 @@ function drawFeatures(p: Pen, parts: FaceParts, random: Random, exaggeration: nu
   let lipLine = nose.max + Math.max(clearance, 11 + 5 * vary(19));
   if (parts.cheeks) {
     const markStart = p.strokes.length;
-    for (const side of [-1, 1]) parts.cheeks(p.at(33 * side, 0, side, 1, vary(37) * 0.1));
+    for (const side of [-1, 1]) {
+      const first = p.strokes.length;
+      parts.cheeks(p.at(33 * side, 0, side, 1, vary(37) * 0.1));
+      if (p.strokes[first]) p.strokes[first]!.accent = 'accessory';
+    }
     const marks = p.strokes.slice(markStart);
     const box = extent(marks);
     const y = lowestEye + clearance;
@@ -111,6 +121,8 @@ export function drawFace(parts: FaceParts, random: Random, options: FaceOptions)
   const sides = pen();
   const ear = (side: number) => parts.ears(sides.at(50 * side, earY, side * earSize, earSize));
   const right = ear(1), left = ear(-1);
+  for (const earring of sides.strokes) if (earring.closed) earring.accent = 'accessory';
+  if (options.colourHat) hatRegion(top, outline);
   outline.points.push(...right.points, ...chin.points.reverse(), ...left.points.reverse());
   outline.close();
   const features = expression(pen(), parts, random, exaggeration, inside);

@@ -3,7 +3,7 @@ import { tileRandom } from './tileRandom';
 import { GLYPHSCAPE, generateGlyphscape } from './glyphscape';
 export { GLYPHSCAPE, generateGlyphscape, glyphPreview, themes as glyphThemes, themeNames as glyphThemeNames, readPins as glyphPins, type Pin as GlyphPin } from './glyphscape';
 import { FACE_GENERATOR, generateFaces } from './faces';
-export { FACE_GENERATOR, FACE_PIECES, generateFaces, faceLayout, facePiecePreview, faceTiles, faceEdits, type FaceTile, type FaceEdit } from './faces';
+export { FACE_GENERATOR, FACE_PIECES, FACE_INKS, faceAccents, generateFaces, faceLayout, facePiecePreview, faceTiles, faceEdits, type FaceTile, type FaceEdit } from './faces';
 import { INSECT, generateInsect } from './insects';
 export { INSECT, generateInsect } from './insects';
 export { PALETTES as insectPalettes, newSpecimenName } from './vendor/insectdraw.js';
@@ -25,6 +25,7 @@ export { generateTonalAreaFill, type TonalAreaFillOptions } from './tonalAreaFil
 export { generateColourTonalAreaFill, type ColourTonalAreaFillOptions } from './colourTonalAreaFill';
 export { generateContinuousScribble } from './continuousScribble';
 export { generateStraightLinePortrait } from './straightLinePortrait';
+export { tonalStipple } from './tonalStipple';
 
 export type ControlDefinition = {
   key: string;
@@ -166,10 +167,19 @@ export const ALGORITHMS: AlgorithmDefinition[] = [
     { key: 'seed', label: 'Seed', type: 'number', min: 1, max: 999999, step: 1, default: 482923 },
   ] },
   { id: 'raster.stipple', name: 'Stippling', group: 'raster', worker: true, controls: [
-    { key: 'count', label: 'Sample count', type: 'range', min: 100, max: 30000, step: 100, default: 6000 },
-    { key: 'markSize', label: 'Mark size', type: 'range', min: 0.1, max: 8, step: 0.1, unit: 'mm', default: 0.5 },
-    { key: 'markStyle', label: 'Mark style', type: 'select', options: [{ value: 'point', label: 'Single pen dot' }, { value: 'cross', label: 'Cross' }, { value: 'ring', label: 'Round mark' }], default: 'point' },
-    { key: 'overlap', label: 'Shadow overlap', type: 'range', min: 0, max: 1, step: 0.05, default: 0.35 },
+    { key:'distribution',label:'Distribution',type:'select',default:'tonal',options:[{value:'tonal',label:'Tonal dots'},{value:'scatter',label:'Classic scatter'}] },
+    { key:'liftPaper',label:'Lift paper background',type:'boolean',default:false,visibleWhen:{key:'distribution',value:'tonal'} },
+    { key:'inkCoverage',label:'Ink density',type:'range',min:5,max:150,step:5,unit:'%',default:100,visibleWhen:{key:'distribution',value:'tonal'} },
+    { key:'shadowDot',label:'Shadow dot diameter',type:'range',min:0.1,max:2,step:0.05,unit:'mm',default:0.8,visibleWhen:{key:'distribution',value:'tonal'} },
+    { key:'blackPoint',label:'Black point',type:'range',min:0,max:125,default:12,visibleWhen:{key:'distribution',value:'tonal'} },
+    { key:'whitePoint',label:'White point',type:'range',min:130,max:255,default:246,visibleWhen:{key:'distribution',value:'tonal'} },
+    { key:'edgeWeight',label:'Fine detail',type:'range',min:0,max:100,unit:'%',default:42,visibleWhen:{key:'distribution',value:'tonal'} },
+    { key:'jitter',label:'Scatter',type:'range',min:0,max:100,unit:'%',default:56,visibleWhen:{key:'distribution',value:'tonal'} },
+    { key:'dotLimit',label:'Dot limit',type:'range',min:1000,max:100000,step:1000,default:55000,visibleWhen:{key:'distribution',value:'tonal'} },
+    { key: 'count', label: 'Sample count', type: 'range', min: 100, max: 30000, step: 100, default: 6000, visibleWhen:{key:'distribution',value:'scatter'} },
+    { key: 'markSize', label: 'Mark size', type: 'range', min: 0.1, max: 8, step: 0.1, unit: 'mm', default: 0.5, visibleWhen:{key:'distribution',value:'scatter'} },
+    { key: 'markStyle', label: 'Mark style', type: 'select', options: [{ value: 'point', label: 'Single pen dot' }, { value: 'cross', label: 'Cross' }, { value: 'ring', label: 'Round mark' }], default: 'point', visibleWhen:{key:'distribution',value:'scatter'} },
+    { key: 'overlap', label: 'Shadow overlap', type: 'range', min: 0, max: 1, step: 0.05, default: 0.35, visibleWhen:{key:'distribution',value:'scatter'} },
     { key: 'tonePower', label: 'Tone response', type: 'range', min: 0.35, max: 3, step: 0.05, default: 1 },
     { key: 'seed', label: 'Seed', type: 'number', min: 1, max: 999999, step: 1, default: 482923 },
   ] },

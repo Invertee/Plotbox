@@ -3,6 +3,7 @@ import { ALGORITHMS, FACE_GENERATOR, FACE_PIECES, algorithmDefaults, faceEdits, 
 import { createDefaultState, type CanvasSettings } from '@plotter/core';
 import { generateGCode, joinContinuousPaths } from '@plotter/gcode';
 import { geometryPenKey } from '../apps/web/src/renderKeys';
+import { facePens } from '../apps/web/src/components/facePens';
 
 const canvas: CanvasSettings = { preset: 'A4', orientation: 'portrait', widthMm: 210, heightMm: 297, marginMm: 10 };
 const landscape: CanvasSettings = { ...canvas, orientation: 'landscape', widthMm: 297, heightMm: 210 };
@@ -10,6 +11,26 @@ const grid = { seed: 1234, columns: 3, rows: 2, autoRows: false };
 const ink = ['pen', 'blue'];
 
 describe('Face generator', () => {
+  it('puts colour below unchanged outlines and exports the black pen last', () => {
+    const state = createDefaultState('generative', landscape);
+    const parts = { ...grid, hatChance: 100, glassesChance: 100, cheekChance: 100 };
+    const settings = { ...parts, colourHats: true, colourEyes: true, colourAccessories: true };
+    const tools = facePens(state, settings);
+    const ids = tools.passes.map(p => p.id);
+    const geometry = generateFaces(landscape, settings, ids);
+    const black = generateFaces(landscape, parts, ['face-outline']).paths;
+    expect(geometry.paths.slice(-black.length)).toEqual(black);
+    expect(geometry.paths.slice(0, -black.length).every(p => p.passId !== 'face-outline' && p.preserveGaps)).toBe(true);
+    expect(new Set(geometry.paths.map(p => p.id)).size).toBe(geometry.paths.length);
+    const docs = generateGCode('Faces', geometry, tools.passes, tools.pens, state.gcode, landscape, true);
+    expect(docs.map(doc => doc.passId)).toEqual(['face-red', 'face-blue', 'face-yellow', 'face-outline']);
+    expect(facePens(tools, {})).toEqual({ passes: state.passes, pens: state.pens });
+    for (const [key, pattern] of [['colourEyes', /-eye-/], ['colourAccessories', /-frame-|-accessory-/], ['colourHats', /-hat-/]] as const) {
+      const fills = generateFaces(landscape, { ...parts, [key]: true }, ids).paths.filter(p => p.passId !== 'face-outline');
+      expect(fills.length).toBeGreaterThan(0);
+      expect(fills.every(p => pattern.test(p.id))).toBe(true);
+    }
+  });
   it('registers a seeded generative algorithm with automatic tiling and a single pen by default', () => {
     expect(ALGORITHMS.find(a => a.id === 'generative.face-generator')).toMatchObject({
       name: 'Face generator', group: 'generative', worker: true,
