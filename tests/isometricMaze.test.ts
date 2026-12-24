@@ -172,6 +172,56 @@ describe('modular maze pieces', () => {
   });
 });
 
+describe('full-page maze framing', () => {
+  it('keeps existing projects in fit mode and leaves the seeded maze unchanged', () => {
+    const settings = { seed: 582, columns: 5, rows: 6, courtyard: 20 };
+    expect(algorithmDefaults('generative.isometric-maze')).toMatchObject({ fillPage: false, fillZoom: 100 });
+    expect(generateIsometricMaze(canvas, { ...settings, fillPage: false, fillZoom: 160 }).paths)
+      .toEqual(generateIsometricMaze(canvas, settings).paths);
+    expect(buildIsometricMaze({ ...settings, fillPage: true })).toEqual(buildIsometricMaze(settings));
+    expect(generateIsometricMaze({ ...canvas, marginMm: 105 }, { fillPage: true }).paths).toEqual([]);
+  });
+
+  it.each([
+    { blockStyle: 'classic', rotation: 45, elevation: 35, landscape: false },
+    { blockStyle: 'arcade', rotation: 45, elevation: 30, landscape: true },
+    { blockStyle: 'citadel', rotation: 118, elevation: 15, landscape: false },
+    { blockStyle: 'slabs', rotation: 0, elevation: 90, landscape: true },
+    { blockStyle: 'mixed', rotation: 291, elevation: 50, landscape: true },
+  ])('extends $blockStyle to all four margins at $rotation° without drawing a frame', ({ landscape, ...view }) => {
+    const paper = { ...canvas, ...(landscape ? { orientation: 'landscape' as const, widthMm: 297, heightMm: 210 } : {}), marginMm: 12.5 };
+    const settings = { ...view, fillPage: true, rows: 8, columns: 9, shading: true, courtyard: 25, showSolution: true };
+    const { paths } = generateIsometricMaze(paper, settings, ['ink', 'gold', 'route']);
+    const left = paper.marginMm, right = paper.widthMm - left, top = left, bottom = paper.heightMm - top;
+    const points = paths.flatMap(p => p.points);
+    expect(points.every(p => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)).toBe(true);
+    for (const x of [left, right]) for (const y of [top, bottom]) {
+      expect(points.some(p => Math.abs(p.x - x) < 1e-6 && Math.abs(p.y - y) < 60)).toBe(true);
+      expect(points.some(p => Math.abs(p.x - x) < 60 && Math.abs(p.y - y) < 1e-6)).toBe(true);
+    }
+    expect(paths.every(p => p.preserveGaps && p.points.length >= 2)).toBe(true);
+    expect(paths.some(p => p.channel === 'solution' && p.passId === 'route')).toBe(true);
+    expect(paths.every(path => path.points.every((a, i, vertices) => {
+      const b = vertices[i + 1] ?? (path.closed ? vertices[0] : undefined);
+      return !b || !((a.x === b.x && (a.x === left || a.x === right)) ||
+        (a.y === b.y && (a.y === top || a.y === bottom)));
+    }))).toBe(true);
+  });
+
+  it('zooms a stable scene and emits cropped G-code within the drawable rectangle', () => {
+    const settings = { fillPage: true, columns: 5, rows: 5, blockStyle: 'arcade', showSolution: true, fillZoom: 125 };
+    const state = createDefaultState('generative', canvas);
+    const ids = state.passes.map(p => p.id);
+    const plot = generateIsometricMaze(canvas, settings, ids);
+    expect(generateIsometricMaze(canvas, settings, ids).paths).toEqual(plot.paths);
+    expect(generateIsometricMaze(canvas, { ...settings, fillZoom: 80 }, ids).paths.length).toBeGreaterThan(plot.paths.length);
+    const [file] = generateGCode('Crop', plot, state.passes, state.pens, state.gcode, canvas);
+    const moves = [...file!.content.matchAll(/^G1 X([\d.-]+) Y([\d.-]+)/gm)];
+    expect(moves.length).toBeGreaterThan(100);
+    expect(moves.every(([, x, y]) => Number(x) >= 10 && Number(x) <= 200 && Number(y) >= 10 && Number(y) <= 287)).toBe(true);
+  });
+});
+
 describe('maze hidden-line removal', () => {
   const face = [{ x: 0, y: 0, z: 2 }, { x: 2, y: 0, z: 2 }, { x: 2, y: 2, z: 2 }, { x: 0, y: 2, z: 2 }];
   const stroke = (z: number) => ({ a: { x: -1, y: 1, z }, b: { x: 3, y: 1, z }, channel: 'architecture' });

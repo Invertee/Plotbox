@@ -1,4 +1,5 @@
 import type { CanvasSettings, PlotGeometry, PlotPath } from '@plotter/core';
+import { clipLine, drawableBounds } from '@plotter/geometry';
 import type { AlgorithmDefinition } from './index';
 import { mixMazeVertex, visibleMazeStrokes, type MazeStroke, type MazeVertex } from './mazeProjection';
 import { drawMazeBlocks } from './mazeBlocks';
@@ -14,6 +15,9 @@ export const ISOMETRIC_MAZE: AlgorithmDefinition = {
   id: 'generative.isometric-maze', name: 'Isometric 3D maze', group: 'generative', worker: true,
   controls: [
     { key: 'seed', label: 'Map seed', type: 'number', min: 1, max: 999999, step: 1, default: 41872 },
+    { key: 'fillPage', label: 'Fill page to safe margins', type: 'boolean', default: false },
+    { key: 'fillZoom', label: 'Page zoom', type: 'range', min: 80, max: 160, step: 5, unit: '%', default: 100,
+      visibleWhen: { key: 'fillPage', value: true } },
     { key: 'blockStyle', label: 'Block style', type: 'select', default: 'classic', options: [
       { value: 'classic', label: 'Classic terraces' }, { value: 'arcade', label: 'Arched galleries' },
       { value: 'citadel', label: 'Citadel walls' }, { value: 'slabs', label: 'Stacked slabs' },
@@ -70,6 +74,10 @@ export interface IsometricMazeLayout {
 
 /** A spanning tree gives every terrace a route; optional extra edges create loops. */
 export function buildIsometricMaze(settings: Settings = {}): IsometricMazeLayout {
+  return mazeLayout(settings, 0);
+}
+
+function mazeLayout(settings: Settings, padding: number): IsometricMazeLayout {
   const columns = Math.round(number(settings, 'columns')), rows = Math.round(number(settings, 'rows'));
   const seed = Math.round(number(settings, 'seed')), rng = random(seed);
   // Remove the courtyard before carving passages, so no route is cut in half.
@@ -79,31 +87,57 @@ export function buildIsometricMaze(settings: Settings = {}): IsometricMazeLayout
   const w = opening(columns), h = opening(rows);
   const left = Math.floor((columns - w) / 2), top = Math.floor((rows - h) / 2);
   const cells: MazeCell[] = [], grid = new Map<number, number>();
+  const key = (x: number, y: number) => y * (columns + padding * 2) + x;
+  const add = (column: number, row: number) => {
+    const id = cells.length;
+    grid.set(key(column, row), id);
+    cells.push({ id, column, row, level: 0, tower: false, neighbours: [] });
+  };
   for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
     if (column >= left && column < left + w && row >= top && row < top + h) continue;
-    const id = cells.length;
-    grid.set(row * columns + column, id);
-    cells.push({ id, column, row, level: 0, tower: false, neighbours: [] });
+    add(column, row);
   }
-  const start = grid.get((rows - 1) * columns)!, exit = columns - 1;
+  const start = grid.get(key(0, rows - 1))!, exit = columns - 1;
   const adjacent = (cell: MazeCell) => [[1, 0], [0, 1], [-1, 0], [0, -1]].flatMap(([dx, dy]) => {
     const x = cell.column + dx!, y = cell.row + dy!;
-    const id = x >= 0 && x < columns ? grid.get(y * columns + x) : undefined;
+    const id = x >= -padding && x < columns + padding ? grid.get(key(x, y)) : undefined;
     return id === undefined ? [] : [id];
   });
   const connect = (a: number, b: number) => { cells[a]!.neighbours.push(b); cells[b]!.neighbours.push(a); };
   const visited = new Set([start]), active = [start], branching = number(settings, 'branching') / 100;
-  while (active.length) {
-    const index = rng() < branching ? Math.floor(rng() * active.length) : active.length - 1;
-    const id = active[index]!, neighbours = adjacent(cells[id]!).filter(n => !visited.has(n));
-    if (!neighbours.length) { active.splice(index, 1); continue; }
-    const next = neighbours[Math.floor(rng() * neighbours.length)]!;
-    connect(id, next); visited.add(next); active.push(next);
-  }
-  // Consume one random draw per potential edge so raising the loop control only adds links.
   const loops = number(settings, 'loops') / 100;
-  for (const cell of cells) for (const next of adjacent(cell).filter(n => n > cell.id && !cell.neighbours.includes(n))) {
-    if (rng() < loops) connect(cell.id, next);
+  const grow = (first: number) => {
+    while (active.length) {
+      const index = rng() < branching ? Math.floor(rng() * active.length) : active.length - 1;
+      const id = active[index]!, neighbours = adjacent(cells[id]!).filter(n => !visited.has(n));
+      if (!neighbours.length) { active.splice(index, 1); continue; }
+      const next = neighbours[Math.floor(rng() * neighbours.length)]!;
+      connect(id, next); visited.add(next); active.push(next);
+    }
+    // Consume one random draw per potential edge so raising the loop control only adds links.
+    for (let i = first; i < cells.length; i++) {
+      const cell = cells[i]!;
+      for (const next of adjacent(cell).filter(n => n > cell.id && !cell.neighbours.includes(n))) {
+        if (rng() < loops) connect(cell.id, next);
+      }
+    }
+  };
+  grow(0);
+  const coreSize = cells.length;
+  if (padding) {
+    // Keep the original graph and IDs. Grow out from the perimeter once so
+    // changing the crop or camera never reshuffles the streets in view.
+    for (let y = -padding; y < rows + padding; y++) for (let x = -padding; x < columns + padding; x++) {
+      if (x < 0 || y < 0 || x >= columns || y >= rows) add(x, y);
+    }
+    // Seed several outward links before carving, even at zero branching.
+    for (let i = 0; i < coreSize; i++) {
+      if (cells[i]!.neighbours.length === 1) continue; // Keep dead ends and their landmarks.
+      for (const next of adjacent(cells[i]!)) if (next >= coreSize && (!active.length || rng() < 0.55)) {
+        connect(i, next); visited.add(next); active.push(next);
+      }
+    }
+    grow(coreSize);
   }
   const heightRng = random(seed ^ 0x7a4c913b), phaseX = heightRng() * 6.28, phaseY = heightRng() * 6.28;
   const levels = Math.round(number(settings, 'levels'));
@@ -125,7 +159,7 @@ export function buildIsometricMaze(settings: Settings = {}): IsometricMazeLayout
   }
   const parent = new Map<number, number>([[start, -1]]), queue = [start];
   for (let i = 0; i < queue.length && !parent.has(exit); i++) {
-    for (const next of cells[queue[i]!]!.neighbours) if (!parent.has(next)) { parent.set(next, queue[i]!); queue.push(next); }
+    for (const next of cells[queue[i]!]!.neighbours) if (next < coreSize && !parent.has(next)) { parent.set(next, queue[i]!); queue.push(next); }
   }
   const solution = [exit];
   while (solution[solution.length - 1] !== start) solution.push(parent.get(solution[solution.length - 1]!)!);
@@ -137,7 +171,12 @@ const point = (x: number, y: number, z: number): MazeVertex => ({ x, y, z });
 const PITCH = 1.65;
 
 export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings = {}, passIds: string[] = []): PlotGeometry {
-  const layout = buildIsometricMaze(settings), heightScale = number(settings, 'heightScale');
+  const bounds = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
+  const availableX = bounds.maxX - bounds.minX, availableY = bounds.maxY - bounds.minY;
+  if (!(availableX > 0 && availableY > 0)) return { generator: ISOMETRIC_MAZE.id, generatedAt: new Date().toISOString(), paths: [] };
+  const fill = enabled(settings, 'fillPage');
+  const padding = fill ? Math.ceil(1.5 * Math.max(number(settings, 'columns'), number(settings, 'rows'))) + 8 : 0;
+  const layout = mazeLayout(settings, padding), heightScale = number(settings, 'heightScale');
   const style = settings.blockStyle;
   const classic = style !== 'arcade' && style !== 'citadel' && style !== 'slabs' && style !== 'mixed';
   const width = number(settings, 'blockWidth') / 100;
@@ -162,13 +201,44 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       for (let y = y0 + 0.13; y < y1 - 0.03; y += 0.13) line(point(x0, y, bottom), point(x0, y, top), 'shading');
     }
   };
-  const centre = (cell: MazeCell) => point(cell.column * PITCH, cell.row * PITCH,
-    classic ? 0.48 + cell.level * 0.32 * heightScale : 0.88 + cell.level * 0.26 * heightScale);
+  const roof = (level: number) => classic ? 0.48 + level * 0.32 * heightScale : 0.88 + level * 0.26 * heightScale;
+  const centre = (cell: MazeCell) => point(cell.column * PITCH, cell.row * PITCH, roof(cell.level));
+  const yaw = number(settings, 'rotation') * Math.PI / 180, tilt = number(settings, 'elevation') * Math.PI / 180;
+  const project = (p: MazeVertex): MazeVertex => {
+    const u = p.x * Math.cos(yaw) - p.y * Math.sin(yaw), v = p.x * Math.sin(yaw) + p.y * Math.cos(yaw);
+    return point(u, v * Math.sin(tilt) - p.z * Math.cos(tilt), v * Math.cos(tilt) + p.z * Math.sin(tilt));
+  };
+  const focus = point((layout.columns - 1) * PITCH / 2, (layout.rows - 1) * PITCH / 2, roof(number(settings, 'levels') / 2));
+  const target = project(focus);
+  let fillScale = 0;
+  let cells = layout.cells;
+  if (fill) {
+    // One projected grid square occupies pitch² sin(tilt). Keep the same
+    // density in either paper orientation and leave room for the courtyard.
+    const density = Math.sqrt(availableX * availableY / (layout.columns * layout.rows * Math.sin(tilt))) / PITCH;
+    // Inverse project the page diagonal to keep even long, narrow sheets
+    // inside the extended ground plane at every rotation.
+    const radius = (padding - 1) * PITCH - focus.z / Math.tan(tilt);
+    const minScale = Math.hypot(availableX, availableY / Math.sin(tilt)) / (2 * radius);
+    fillScale = Math.max(minScale, density * number(settings, 'fillZoom') / 100);
+    // Cull whole cells before constructing facades. Include the full reach
+    // of connecting stairs and elevated roofs that can obscure the crop.
+    const reach = PITCH * Math.SQRT2;
+    const halfX = availableX / (2 * fillScale) + reach;
+    const halfY = availableY / (2 * fillScale) + reach * Math.sin(tilt);
+    cells = cells.filter(cell => {
+      const ground = project(point(cell.column * PITCH, cell.row * PITCH, 0));
+      if (Math.abs(ground.x - target.x) > halfX || ground.y < target.y - halfY) return false;
+      const top = Math.max(roof(cell.level) + (cell.monument ? 1.8 * heightScale : 0.3),
+        ...cell.neighbours.map(id => roof(layout.cells[id]!.level)));
+      return ground.y - top * Math.cos(tilt) <= target.y + halfY;
+    });
+  }
   const shading = enabled(settings, 'shading');
   const routes = new Map<string, MazeVertex[]>();
-  if (!classic) drawMazeBlocks(layout, style, { half: HALF, heightScale, shading, centre, line, face, box, routes });
-  box(-HALF - 0.1, -HALF - 0.1, (layout.columns - 1) * PITCH + HALF + 0.1, (layout.rows - 1) * PITCH + HALF + 0.1, -0.2, 0, 'architecture', shading);
-  for (const cell of layout.cells) {
+  if (!classic) drawMazeBlocks(layout, style, { half: HALF, heightScale, shading, centre, line, face, box, routes }, cells);
+  if (!fill) box(-HALF - 0.1, -HALF - 0.1, (layout.columns - 1) * PITCH + HALF + 0.1, (layout.rows - 1) * PITCH + HALF + 0.1, -0.2, 0, 'architecture', shading);
+  for (const cell of cells) {
     const { x, y, z } = centre(cell);
     if (classic) box(x - HALF, y - HALF, x + HALF, y + HALF, 0, z, 'architecture', shading);
     if (classic && cell.tower && !cell.monument) {
@@ -217,7 +287,7 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       }
     }
   }
-  if (classic) for (const cell of layout.cells) for (const next of cell.neighbours.filter(n => n > cell.id)) {
+  if (classic) for (const cell of cells) for (const next of cell.neighbours.filter(n => n > cell.id)) {
     const a = centre(cell), b = centre(layout.cells[next]!), dx = Math.sign(b.x - a.x), dy = Math.sign(b.y - a.y);
     const from = point(a.x + dx * HALF, a.y + dy * HALF, a.z), to = point(b.x - dx * HALF, b.y - dy * HALF, b.z);
     const steps = Math.max(1, Math.ceil(Math.abs(b.z - a.z) / (0.09 * heightScale)));
@@ -251,7 +321,8 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
   if (enabled(settings, 'showSolution')) {
     for (let i = 1; i < layout.solution.length; i++) {
       const a = layout.solution[i - 1]!, b = layout.solution[i]!;
-      const route = routes.get(`${Math.min(a, b)},${Math.max(a, b)}`)!;
+      const route = routes.get(`${Math.min(a, b)},${Math.max(a, b)}`);
+      if (!route) continue; // The entire link is outside the crop.
       for (let j = 1; j < route.length; j++) {
         let p = route[j - 1]!, q = route[j]!;
         // Leave the endpoint labels clear.
@@ -261,31 +332,55 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       }
     }
   }
-  const yaw = number(settings, 'rotation') * Math.PI / 180, tilt = number(settings, 'elevation') * Math.PI / 180;
-  const project = (p: MazeVertex): MazeVertex => {
-    const u = p.x * Math.cos(yaw) - p.y * Math.sin(yaw), v = p.x * Math.sin(yaw) + p.y * Math.cos(yaw);
-    return point(u, v * Math.sin(tilt) - p.z * Math.cos(tilt), v * Math.cos(tilt) + p.z * Math.sin(tilt));
-  };
-  const projectedFaces = faces.map(f => f.map(project));
-  const projectedStrokes = [...strokes, ...solution].map(s => ({ ...s, a: project(s.a), b: project(s.b) }));
-  const vertices = projectedFaces.flat();
-  const minX = vertices.reduce((v, p) => Math.min(v, p.x), Infinity), maxX = vertices.reduce((v, p) => Math.max(v, p.x), -Infinity);
-  const minY = vertices.reduce((v, p) => Math.min(v, p.y), Infinity), maxY = vertices.reduce((v, p) => Math.max(v, p.y), -Infinity);
-  const availableX = Math.max(0, canvas.widthMm - canvas.marginMm * 2), availableY = Math.max(0, canvas.heightMm - canvas.marginMm * 2);
-  const scale = Math.min(availableX / (maxX - minX), availableY / (maxY - minY)) * 0.98;
+  let projectedFaces = faces.map(f => f.map(project));
+  let projectedStrokes = [...strokes, ...solution].map(s => ({ ...s, a: project(s.a), b: project(s.b) }));
+  let scale = fillScale, ox: number, oy: number;
+  if (fill) {
+    ox = canvas.widthMm / 2 - target.x * scale;
+    oy = canvas.heightMm / 2 - target.y * scale;
+    // Discard off-page geometry before the more expensive hidden-line pass.
+    // Keep whole intersecting faces, including those with all vertices outside.
+    const left = target.x - availableX / (2 * scale), right = target.x + availableX / (2 * scale);
+    const top = target.y - availableY / (2 * scale), bottom = target.y + availableY / (2 * scale);
+    projectedFaces = projectedFaces.filter(f => !f.every(p => p.x < left) && !f.every(p => p.x > right)
+      && !f.every(p => p.y < top) && !f.every(p => p.y > bottom));
+    projectedStrokes = projectedStrokes.filter(({ a, b }) => Math.max(a.x, b.x) >= left && Math.min(a.x, b.x) <= right
+      && Math.max(a.y, b.y) >= top && Math.min(a.y, b.y) <= bottom);
+  } else {
+    const vertices = projectedFaces.flat();
+    const minX = vertices.reduce((v, p) => Math.min(v, p.x), Infinity), maxX = vertices.reduce((v, p) => Math.max(v, p.x), -Infinity);
+    const minY = vertices.reduce((v, p) => Math.min(v, p.y), Infinity), maxY = vertices.reduce((v, p) => Math.max(v, p.y), -Infinity);
+    scale = Math.min(availableX / (maxX - minX), availableY / (maxY - minY)) * 0.98;
+    ox = (canvas.widthMm - (maxX - minX) * scale) / 2 - minX * scale;
+    oy = (canvas.heightMm - (maxY - minY) * scale) / 2 - minY * scale;
+  }
   if (!Number.isFinite(scale) || scale <= 0) return { generator: ISOMETRIC_MAZE.id, generatedAt: new Date().toISOString(), paths: [] };
-  const ox = (canvas.widthMm - (maxX - minX) * scale) / 2 - minX * scale, oy = (canvas.heightMm - (maxY - minY) * scale) / 2 - minY * scale;
   const page = (p: MazeVertex) => ({ x: p.x * scale + ox, y: p.y * scale + oy });
   const primary = passIds[0] ?? 'pass-1', accent = passIds[1] ?? primary, routePass = passIds[2] ?? accent;
   const paths: PlotPath[] = [];
   for (const stroke of visibleMazeStrokes(projectedFaces, projectedStrokes)) {
     const a = page(stroke.a), b = page(stroke.b), length = Math.hypot(b.x - a.x, b.y - a.y);
     if (length < 0.035) continue;
-    const emit = (from: number, to: number) => paths.push({
-      id: `maze-${paths.length}`, layerId: 'layer-1', channel: stroke.channel,
-      passId: stroke.channel === 'solution' ? routePass : stroke.channel === 'monuments' || stroke.channel === 'endpoints' ? accent : primary,
-      preserveGaps: true, points: [{ x: a.x + (b.x - a.x) * from, y: a.y + (b.y - a.y) * from }, { x: a.x + (b.x - a.x) * to, y: a.y + (b.y - a.y) * to }],
-    });
+    const emit = (from: number, to: number) => {
+      const start = { x: a.x + (b.x - a.x) * from, y: a.y + (b.y - a.y) * from };
+      const end = { x: a.x + (b.x - a.x) * to, y: a.y + (b.y - a.y) * to };
+      // Clip individual visible segments (including dashes) before stitching.
+      // This leaves pen lifts where a line exits and re-enters the paper.
+      const points = fill ? clipLine(start, end, bounds) : [start, end] as const;
+      if (!points) return;
+      if (fill) {
+        if (Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y) < 0.035) return;
+        for (const p of points) {
+          p.x = Math.max(bounds.minX, Math.min(bounds.maxX, p.x));
+          p.y = Math.max(bounds.minY, Math.min(bounds.maxY, p.y));
+        }
+      }
+      paths.push({
+        id: `maze-${paths.length}`, layerId: 'layer-1', channel: stroke.channel,
+        passId: stroke.channel === 'solution' ? routePass : stroke.channel === 'monuments' || stroke.channel === 'endpoints' ? accent : primary,
+        preserveGaps: true, points: [points[0], points[1]],
+      });
+    };
     if (stroke.channel === 'solution') {
       for (let d = 0; d < length; d += 1.15) if (Math.min(0.55, length - d) > 0.035) emit(d / length, Math.min(length, d + 0.55) / length);
     } else emit(0, 1);

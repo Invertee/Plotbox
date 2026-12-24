@@ -23,7 +23,7 @@ const directions = [
 
 // Each open port spans the full width of its block. Straight pieces, elbows,
 // junctions and end caps share a continuous roof, with no seams across a passage.
-export function drawMazeBlocks(layout: IsometricMazeLayout, theme: BlockStyle | 'mixed', draw: Builder) {
+export function drawMazeBlocks(layout: IsometricMazeLayout, theme: BlockStyle | 'mixed', draw: Builder, cells: MazeCell[]) {
   const { half: h, centre, line, face, box, routes, shading, heightScale } = draw;
   const surface = (corners: MazeVertex[]) => face(corners, 'architecture', false);
   const detail = (a: MazeVertex, b: MazeVertex) => line(a, b, 'detail');
@@ -169,7 +169,7 @@ export function drawMazeBlocks(layout: IsometricMazeLayout, theme: BlockStyle | 
     return route;
   }
 
-  for (const cell of layout.cells) {
+  for (const cell of cells) {
     const c = centre(cell);
     // The height field creates contiguous districts without consuming maze randomness.
     const style = theme === 'mixed' ? (cell.tower ? 'citadel' : cell.level < 2 ? 'slabs' : 'arcade') : theme;

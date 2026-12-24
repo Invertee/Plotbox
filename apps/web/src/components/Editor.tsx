@@ -381,6 +381,10 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     const changesPalette = paletteKeys.some(key => state.algorithmSettings[key] !== algorithmSettings[key]);
     updateState({ algorithmSettings, ...(automaticColours && changesPalette ? resetColours() : {}) });
   };
+  const applyMazePreset = (preset: ProjectState['algorithmSettings'] = {}) => {
+    const { seed = 41872, fillPage = false, fillZoom = 100 } = state.algorithmSettings;
+    changeAlgorithmSettings({ ...algorithmDefaults(state.algorithmId), ...preset, seed, fillPage, fillZoom });
+  };
   const importImage = (file?: File) => {
     if (!file) return;
     const reader = new FileReader();
@@ -483,10 +487,12 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         </>}
         {state.algorithmId === 'generative.text' && <p className="panel-copy">Text wraps at the safe margins and scales down to fit the page when needed. Unsupported characters plot as question marks.</p>}
         {state.algorithmId === 'generative.isometric-maze' && <>
-          <p className="panel-copy">Follow the rooftops from S to E. Change block style or viewpoint to redraw the same route. The courtyard diverts passages around an open square.</p>
+          <p className="panel-copy">{state.algorithmSettings.fillPage
+            ? 'Buildings continue beyond the safe margins. Use Page zoom to frame the scene. Turn off Fill page to see the full route from S to E.'
+            : 'Follow the rooftops from S to E. Change block style or viewpoint to redraw the same route. The courtyard diverts passages around an open square.'}</p>
           <div className="field-row compact">
-            <button className="button quiet" onClick={() => changeAlgorithmSettings({ ...algorithmDefaults(state.algorithmId), ...COURTYARD_CITY, seed: state.algorithmSettings.seed ?? 41872 })}>Courtyard city</button>
-            <button className="button quiet" onClick={() => changeAlgorithmSettings({ ...algorithmDefaults(state.algorithmId), seed: state.algorithmSettings.seed ?? 41872 })}>Classic maze</button>
+            <button className="button quiet" onClick={() => applyMazePreset(COURTYARD_CITY)}>Courtyard city</button>
+            <button className="button quiet" onClick={() => applyMazePreset()}>Classic maze</button>
           </div>
           <button className="button quiet full" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, seed: Math.floor(Math.random() * 999999) + 1 })}><RefreshCw size={15} /> New maze seed</button>
           <div className="field-row compact">
