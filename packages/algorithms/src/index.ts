@@ -1,6 +1,8 @@
 import { hatchSourcePath } from './vectorHatching';
 import { tileRandom } from './tileRandom';
 import { WOVEN_TRUCHET, wovenTruchet } from './wovenTruchet';
+import { INK_TRACE } from './inkTrace';
+export { INK_TRACE, generateInkTrace } from './inkTrace';
 import { colourVariants } from './colourVariants';
 export { isColourVariant } from './colourVariants';
 export { generateColourRaster } from './colourRaster';
@@ -18,7 +20,7 @@ import { LINEAR_BLOCKS } from './linearBlocks';
 export { LINEAR_BLOCKS, generateLinearBlocks, linearBlockSections } from './linearBlocks';
 export { buildLinearMosaic, buildLinearShapes, hitLinearMosaicTile, linearMosaicTileStyle, linearMosaicOverrides, linearMosaicAutomaticPassId } from './linearMosaic';
 export type { LinearMosaicStyle, LinearMosaicTile, LinearMosaicOverride } from './linearMosaic';
-export { ISOMETRIC_MAZE, generateIsometricMaze, buildIsometricMaze } from './isometricMaze';
+export { ISOMETRIC_MAZE, COURTYARD_CITY, generateIsometricMaze, buildIsometricMaze } from './isometricMaze';
 export type { MazeCell, IsometricMazeLayout } from './isometricMaze';
 import type { CanvasSettings, PlotGeometry, PlotLayer, PlotPath, Point, SourcePath } from '@plotter/core';
 export { formatMapCoordinates, generateMapAnnotations, generateMapTitle, mapAnnotationBackgrounds, mapTitleBackground, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, MAP_ANNOTATION_FONT_OPTIONS, MAP_MARKER_OPTIONS } from './mapAnnotations';
@@ -118,6 +120,7 @@ const originals: AlgorithmDefinition[] = [
     { key: 'minimumLength', label: 'Minimum line length', type: 'range', min: 0, max: 20, step: 0.25, unit: 'mm', default: 1 },
     { key: 'simplification', label: 'Line smoothing', type: 'range', min: 0, max: 2, step: 0.05, unit: 'mm', default: 0.15 },
   ] },
+  INK_TRACE,
   { id: 'raster.tonal-area-fill', name: 'Tonal area fill', group: 'raster', worker: true, controls: [
     { key: 'levels', label: 'Tone levels', type: 'range', min: 1, max: 6, step: 1, default: 3 },
     { key: 'highlightThreshold', label: 'Lightest filled tone', type: 'range', min: 80, max: 255, step: 1, default: 225 },
@@ -1068,7 +1071,7 @@ export function generateVectorLayers(layers: PlotLayer[], onLayer?: (index: numb
     const add = (points: Point[], passId = layer.passId, channel = 'primary', closed = false) => {
       if (points.length > 1) output.push({
         id: `vector-${index++}`, points, passId, layerId: layer.id, channel, closed,
-        ...(layer.sourceCategory === 'drawland' ? { preserveGaps: true } : {}),
+        ...(layer.sourceCategory === 'drawland' || layer.sourceCategory === 'ink-trace' ? { preserveGaps: true } : {}),
       });
     };
     if (layer.algorithmId === 'vector.outline') {

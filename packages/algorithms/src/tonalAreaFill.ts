@@ -63,7 +63,7 @@ function closeMask(source: Uint8Array, width: number, height: number, radius: nu
   return closed;
 }
 
-function removeSmallRegions(mask: Uint8Array, width: number, height: number, minimumPixels: number): Uint8Array {
+export function removeSmallRegions(mask: Uint8Array, width: number, height: number, minimumPixels: number): Uint8Array {
   if (minimumPixels <= 1) return mask;
   const cleaned = mask.slice();
   const seen = new Uint8Array(mask.length);
@@ -121,7 +121,7 @@ function clipLine(start: Point, end: Point, bounds: Bounds): [Point, Point] | un
   ];
 }
 
-function simplifyPath(points: Point[], tolerance: number): Point[] {
+export function simplifyPath(points: Point[], tolerance: number): Point[] {
   if (points.length <= 2 || tolerance <= 0) return points;
   const keep = new Uint8Array(points.length);
   keep[0] = 1;

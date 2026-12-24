@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { restoreMissingPens } from './penManagement';
 import type { PlotGeometry, Project, ProjectState, ProjectSummary } from '@plotter/core';
 
 type EditorStore = {
@@ -13,11 +14,14 @@ type EditorStore = {
 
 export const useEditorStore = create<EditorStore>((set) => ({
   dirty: false,
-  setProject: (project) => set({ project, dirty: false }),
+  setProject: (project) => set({
+    project: project?.state.passes.some(pass => pass.separatePenId) ? { ...project, state: restoreMissingPens(project.state) } : project,
+    dirty: false,
+  }),
   updateState: (update) => set((current) => {
     if (!current.project) return current;
     const state = typeof update === 'function' ? update(current.project.state) : { ...current.project.state, ...update };
-    return { project: { ...current.project, state }, dirty: true };
+    return { project: { ...current.project, state: restoreMissingPens(state) }, dirty: true };
   }),
   updateName: (name) => set((current) => current.project ? ({ project: { ...current.project, name }, dirty: true }) : current),
   setGeometry: (geometry) => set((current) => current.project ? ({ project: { ...current.project, state: { ...current.project.state, geometry } }, dirty: true }) : current),

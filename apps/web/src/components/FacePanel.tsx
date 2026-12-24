@@ -147,7 +147,8 @@ export function FacePanel({ state, onChange, face, onDone }: {
           {coloured ? 'Clear colours' : 'Colour all'}
         </button>
         <div className="face-inks">{FACE_INKS.map(ink => {
-          const pen = state.pens.find(p => p.id === ink.id) ?? ink;
+          const penId = state.passes.find(p => p.id === ink.id)?.penId ?? ink.id;
+          const pen = state.pens.find(p => p.id === penId) ?? ink;
           return <span key={ink.id} title={pen.name} style={{ background: pen.color }} />;
         })}</div>
       </div>

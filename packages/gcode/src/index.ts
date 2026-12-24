@@ -374,6 +374,23 @@ function passGCode(pass: PlotPass, pen: PenProfile, geometry: PlotGeometry, sett
   return lines;
 }
 
+// Only explicit merges collapse into a single tool run. Older projects can
+// intentionally use the same tool in multiple independent passes.
+export function mergedPenPaths(paths: PlotPath[], passes: PlotPass[]): PlotPath[] {
+  const groups = new Set(passes.filter(pass => pass.separatePenId).map(pass => pass.penId));
+  if (!groups.size) return paths;
+  const targets = new Map<string, string>();
+  for (const penId of groups) {
+    const members = passes.filter(pass => pass.penId === penId && pass.enabled);
+    const target = members.find(pass => !pass.separatePenId) ?? members[0];
+    if (target) for (const pass of members) targets.set(pass.id, target.id);
+  }
+  return paths.map(path => {
+    const id = targets.get(path.passId);
+    return id && id !== path.passId ? { ...path, passId: id, preserveGaps: true } : path;
+  });
+}
+
 export function generateGCode(projectName: string, geometry: PlotGeometry, passes: PlotPass[], pens: PenProfile[], settings: GCodeSettings, page: number | OutputPage, split = false, onProgress?: GCodeProgress): GCodeDocument[] {
   const sourceHeight = typeof page === 'number' ? page : page.heightMm;
   const sourceWidth = typeof page === 'number' ? undefined : page.widthMm;
@@ -389,7 +406,7 @@ export function generateGCode(projectName: string, geometry: PlotGeometry, passe
   // Saved geometry may contain null coordinates because JSON serialises NaN
   // and Infinity as null. Split at those points instead of joining across an
   // invalid span or failing the entire export in number formatting.
-  const paths = geometry.paths.flatMap(finitePathSegments);
+  const paths = mergedPenPaths(geometry.paths, passes).flatMap(finitePathSegments);
   // Flip the design on the front, place it on the card sheet, then rotate the sheet for plotting.
   const safeGeometry = {
     ...geometry,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALGORITHMS, algorithmDefaults, buildIsometricMaze, generateAlgorithm, generateIsometricMaze } from '@plotter/algorithms';
+import { ALGORITHMS, COURTYARD_CITY, algorithmDefaults, buildIsometricMaze, generateAlgorithm, generateIsometricMaze } from '@plotter/algorithms';
 import { visibleMazeStrokes } from '../packages/algorithms/src/mazeProjection';
 import { createDefaultState } from '@plotter/core';
 import { generateGCode, joinContinuousPaths } from '@plotter/gcode';
@@ -106,6 +106,69 @@ describe('isometric maze maps', () => {
     const documents = generateGCode('Maze', geometry, state.passes, state.pens, state.gcode, canvas.heightMm, true);
     expect(documents.length).toBeGreaterThan(0);
     expect(documents.every(d => d.content.includes('G21') && d.content.endsWith('M2\n') && !/NaN|Infinity/.test(d.content))).toBe(true);
+  });
+});
+
+describe('modular maze pieces', () => {
+  it('keeps classic drawings and the seeded solution independent of block choice', () => {
+    const settings = { rows: 5, columns: 6, seed: 481, showSolution: true };
+    const original = generateIsometricMaze(canvas, settings);
+    expect(generateIsometricMaze(canvas, { ...settings, blockStyle: 'classic' }).paths).toEqual(original.paths);
+    const layout = buildIsometricMaze(settings);
+    const counts = new Set([original.paths.length]);
+    for (const blockStyle of ['arcade', 'citadel', 'slabs']) {
+      const scene = { ...settings, blockStyle, blockWidth: 80 };
+      expect(buildIsometricMaze(scene)).toEqual(layout);
+      const { paths } = generateIsometricMaze(canvas, scene, ['ink', 'gold', 'route']);
+      expect(paths.some(p => p.channel === 'solution' && p.passId === 'route')).toBe(true);
+      expect(paths.some(p => p.channel === 'detail' && p.points.length > 2)).toBe(true);
+      expect(paths.every(p => p.points.length >= 2 && p.preserveGaps)).toBe(true);
+      expect(generateIsometricMaze(canvas, scene, ['ink', 'gold', 'route']).paths).toEqual(paths);
+      counts.add(paths.length);
+    }
+    expect(counts.size).toBe(4);
+  });
+
+  it.each([[4, 4, 60], [11, 8, 35], [6, 13, 50]])('carves a connected %s × %s maze around a %s%% courtyard', (columns, rows, courtyard) => {
+    const map = buildIsometricMaze({ columns, rows, courtyard, loops: 0 });
+    const w = Math.round(columns * courtyard / 100), h = Math.round(rows * courtyard / 100);
+    const x = Math.floor((columns - w) / 2), y = Math.floor((rows - h) / 2);
+    expect(map.cells).toHaveLength(columns * rows - w * h);
+    const seen = new Set([map.start]);
+    for (const id of seen) {
+      const cell = map.cells[id]!;
+      expect(cell.column < x || cell.column >= x + w || cell.row < y || cell.row >= y + h).toBe(true);
+      for (const next of cell.neighbours) {
+        const to = map.cells[next]!;
+        expect(Math.abs(to.column - cell.column) + Math.abs(to.row - cell.row)).toBe(1);
+        seen.add(next);
+      }
+    }
+    expect(seen.size).toBe(map.cells.length);
+    expect(map.cells[map.start]).toMatchObject({ column: 0, row: rows - 1 });
+    expect(map.cells[map.exit]).toMatchObject({ column: columns - 1, row: 0 });
+    expect(map.solution.slice(1).every((id, i) => map.cells[map.solution[i]!]!.neighbours.includes(id))).toBe(true);
+  });
+
+  it('plots the city preset with bell towers, shaded galleries and connected outlines', () => {
+    const map = buildIsometricMaze(COURTYARD_CITY);
+    expect(map.cells.some(c => c.monument === 'belfry')).toBe(true);
+    const { paths } = generateIsometricMaze(canvas, COURTYARD_CITY, ['ink', 'gold']);
+    expect(paths.some(p => p.channel === 'monuments' && p.passId === 'gold')).toBe(true);
+    expect(paths.some(p => p.channel === 'shading')).toBe(true);
+    expect(paths.some(p => p.closed && p.points.length >= 8)).toBe(true);
+    expect(new Set(paths.map(p => p.id)).size).toBe(paths.length);
+    expect(paths.every(p => p.points.every(v => v.x >= 10 && v.x <= 200 && v.y >= 10 && v.y <= 287))).toBe(true);
+  });
+
+  it.each(['arcade', 'citadel', 'slabs', 'mixed'])('fits the %s pieces at narrow, wide and plan angles', blockStyle => {
+    for (const [blockWidth, elevation, rotation] of [[75, 15, 175], [125, 50, 313], [100, 90, 0]] as const) {
+      const settings = { columns: 5, rows: 4, blockStyle, blockWidth, elevation, rotation, courtyard: 40, shading: true,
+        towerDensity: 30, towerHeight: 6, levels: 8, heightScale: 2, showSolution: true };
+      const { paths } = generateIsometricMaze(canvas, settings);
+      expect(paths.length).toBeGreaterThan(50);
+      expect(paths.every(p => p.points.every(v => v.x >= 10 && v.x <= 200 && v.y >= 10 && v.y <= 287))).toBe(true);
+    }
   });
 });
 

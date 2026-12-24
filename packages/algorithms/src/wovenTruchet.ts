@@ -2,6 +2,7 @@ import type { CanvasSettings, PlotGeometry, PlotPath, Point } from '@plotter/cor
 import { drawableBounds } from '@plotter/geometry';
 import type { AlgorithmDefinition } from './index';
 import { tileRandom } from './tileRandom';
+import { stitchPaths } from './stitchPaths';
 
 type Settings = Record<string, number | string | boolean>;
 
@@ -76,47 +77,6 @@ interface Bend {
   tile: number;
   parent: number;
   cap?: boolean;
-}
-
-// Paths that meet on a tile edge share a tangent. Join only those endpoints,
-// never the cut ends on either side of a crossing.
-function stitch(sections: PlotPath[]): PlotPath[] {
-  const endpoints = new Map<string, number[]>();
-  const key = (p: Point, pass: string) => pass + ':' + p.x.toFixed(6) + ':' + p.y.toFixed(6);
-  const end = (i: number) => {
-    const s = sections[i >> 1]!;
-    return key(i % 2 ? s.points.at(-1)! : s.points[0]!, s.passId);
-  };
-  for (let i = 0; i < sections.length * 2; i++) {
-    const k = end(i);
-    const list = endpoints.get(k);
-    if (list) list.push(i);
-    else endpoints.set(k, [i]);
-  }
-  const used = new Uint8Array(sections.length);
-  const result: PlotPath[] = [];
-  // Start with open ends so a ribbon is drawn in a single trip. Then close loops.
-  for (const open of [true, false])
-    for (let start = 0; start < 2 * sections.length; start++) {
-      if (used[start >> 1] || (open && endpoints.get(end(start))!.length !== 1)) continue;
-      const points: Point[] = [];
-      let edge: number | undefined = start;
-      while (edge !== undefined && !used[edge >> 1]) {
-        const piece = sections[edge >> 1]!;
-        used[edge >> 1] = 1;
-        const forward = !(edge % 2);
-        for (let j = points.length ? 1 : 0; j < piece.points.length; j++)
-          points.push(piece.points[forward ? j : piece.points.length - 1 - j]!);
-        const neighbours: number[] = endpoints.get(end(edge ^ 1))!;
-        edge = neighbours.find((i) => !used[i >> 1]);
-      }
-      const first = points[0]!,
-        last = points.at(-1)!;
-      const closed = Math.hypot(first.x - last.x, first.y - last.y) < 1e-6;
-      if (closed) points.pop();
-      result.push({ ...sections[start >> 1]!, id: 'weave-' + result.length, points, closed });
-    }
-  return result;
 }
 
 export function wovenTruchet(
@@ -251,5 +211,5 @@ export function wovenTruchet(
     }
   });
   progress?.(0.93, 'Joining continuous lines');
-  return { generator: WOVEN_TRUCHET.id, generatedAt: new Date().toISOString(), paths: stitch(sections) };
+  return { generator: WOVEN_TRUCHET.id, generatedAt: new Date().toISOString(), paths: stitchPaths(sections, 'weave-') };
 }

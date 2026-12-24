@@ -1,14 +1,28 @@
 import type { CanvasSettings, PlotGeometry, PlotPath } from '@plotter/core';
 import type { AlgorithmDefinition } from './index';
 import { mixMazeVertex, visibleMazeStrokes, type MazeStroke, type MazeVertex } from './mazeProjection';
+import { drawMazeBlocks } from './mazeBlocks';
+import { stitchPaths } from './stitchPaths';
 
 type Settings = Record<string, number | string | boolean>;
+export const COURTYARD_CITY = {
+  blockStyle: 'arcade', columns: 18, rows: 18, blockWidth: 80, courtyard: 30, levels: 4, loops: 5,
+  towerDensity: 5, monuments: true, monumentStyle: 'belfry', monumentDensity: 25, shading: true, elevation: 30,
+};
+
 export const ISOMETRIC_MAZE: AlgorithmDefinition = {
   id: 'generative.isometric-maze', name: 'Isometric 3D maze', group: 'generative', worker: true,
   controls: [
     { key: 'seed', label: 'Map seed', type: 'number', min: 1, max: 999999, step: 1, default: 41872 },
+    { key: 'blockStyle', label: 'Block style', type: 'select', default: 'classic', options: [
+      { value: 'classic', label: 'Classic terraces' }, { value: 'arcade', label: 'Arched galleries' },
+      { value: 'citadel', label: 'Citadel walls' }, { value: 'slabs', label: 'Stacked slabs' },
+      { value: 'mixed', label: 'Mixed districts' },
+    ] },
     { key: 'columns', label: 'Columns', type: 'range', min: 4, max: 24, step: 1, default: 10 },
     { key: 'rows', label: 'Rows', type: 'range', min: 4, max: 24, step: 1, default: 10 },
+    { key: 'courtyard', label: 'Central courtyard', type: 'range', min: 0, max: 60, step: 5, unit: '%', default: 0 },
+    { key: 'blockWidth', label: 'Block width', type: 'range', min: 75, max: 125, step: 5, unit: '%', default: 100 },
     { key: 'branching', label: 'Branching', type: 'range', min: 0, max: 100, step: 5, unit: '%', default: 35 },
     { key: 'loops', label: 'Extra connections', type: 'range', min: 0, max: 40, step: 5, unit: '%', default: 0 },
     { key: 'levels', label: 'Terrace levels', type: 'range', min: 0, max: 8, step: 1, default: 4 },
@@ -20,6 +34,7 @@ export const ISOMETRIC_MAZE: AlgorithmDefinition = {
     { key: 'monumentDensity', label: 'Monument frequency', type: 'range', min: 0, max: 100, step: 5, unit: '%', default: 75, visibleWhen: { key: 'monuments', value: true } },
     { key: 'monumentStyle', label: 'Monument style', type: 'select', default: 'mixed', options: [
       { value: 'mixed', label: 'Mixed landmarks' }, { value: 'obelisk', label: 'Obelisks' }, { value: 'pyramid', label: 'Stepped pyramids' },
+      { value: 'belfry', label: 'Bell towers' },
     ], visibleWhen: { key: 'monuments', value: true } },
     { key: 'rotation', label: 'View rotation', type: 'range', min: 0, max: 360, step: 1, unit: '°', default: 45 },
     { key: 'elevation', label: 'Viewing elevation', type: 'range', min: 15, max: 90, step: 1, unit: '°', default: 35 },
@@ -47,7 +62,7 @@ function random(seed: number) {
 
 export interface MazeCell {
   id: number; column: number; row: number; level: number; tower: boolean;
-  monument?: 'obelisk' | 'pyramid'; neighbours: number[];
+  monument?: 'obelisk' | 'pyramid' | 'belfry'; neighbours: number[];
 }
 export interface IsometricMazeLayout {
   columns: number; rows: number; cells: MazeCell[]; start: number; exit: number; solution: number[];
@@ -57,13 +72,24 @@ export interface IsometricMazeLayout {
 export function buildIsometricMaze(settings: Settings = {}): IsometricMazeLayout {
   const columns = Math.round(number(settings, 'columns')), rows = Math.round(number(settings, 'rows'));
   const seed = Math.round(number(settings, 'seed')), rng = random(seed);
-  const cells: MazeCell[] = Array.from({ length: columns * rows }, (_, id) => ({
-    id, column: id % columns, row: Math.floor(id / columns), level: 0, tower: false, neighbours: [],
-  }));
-  const start = (rows - 1) * columns, exit = columns - 1;
+  // Remove the courtyard before carving passages, so no route is cut in half.
+  // Dense cell IDs still index the solution and neighbours on a hollow map.
+  const courtyard = number(settings, 'courtyard') / 100;
+  const opening = (size: number) => courtyard ? Math.max(1, Math.min(size - 2, Math.round(size * courtyard))) : 0;
+  const w = opening(columns), h = opening(rows);
+  const left = Math.floor((columns - w) / 2), top = Math.floor((rows - h) / 2);
+  const cells: MazeCell[] = [], grid = new Map<number, number>();
+  for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
+    if (column >= left && column < left + w && row >= top && row < top + h) continue;
+    const id = cells.length;
+    grid.set(row * columns + column, id);
+    cells.push({ id, column, row, level: 0, tower: false, neighbours: [] });
+  }
+  const start = grid.get((rows - 1) * columns)!, exit = columns - 1;
   const adjacent = (cell: MazeCell) => [[1, 0], [0, 1], [-1, 0], [0, -1]].flatMap(([dx, dy]) => {
     const x = cell.column + dx!, y = cell.row + dy!;
-    return x >= 0 && x < columns && y >= 0 && y < rows ? [y * columns + x] : [];
+    const id = x >= 0 && x < columns ? grid.get(y * columns + x) : undefined;
+    return id === undefined ? [] : [id];
   });
   const connect = (a: number, b: number) => { cells[a]!.neighbours.push(b); cells[b]!.neighbours.push(a); };
   const visited = new Set([start]), active = [start], branching = number(settings, 'branching') / 100;
@@ -93,7 +119,8 @@ export function buildIsometricMaze(settings: Settings = {}): IsometricMazeLayout
       && !adjacent(cell).some(n => cells[n]!.tower);
     if (cell.tower) cell.level += Math.round(number(settings, 'towerHeight'));
     if (enabled(settings, 'monuments') && cell.neighbours.length === 1 && monumentRoll < number(settings, 'monumentDensity') / 100) {
-      cell.monument = settings.monumentStyle === 'obelisk' ? 'obelisk' : settings.monumentStyle === 'pyramid' ? 'pyramid' : styleRoll < 0.5 ? 'obelisk' : 'pyramid';
+      const style = settings.monumentStyle;
+      cell.monument = style === 'belfry' || style === 'obelisk' || style === 'pyramid' ? style : styleRoll < 0.5 ? 'obelisk' : 'pyramid';
     }
   }
   const parent = new Map<number, number>([[start, -1]]), queue = [start];
@@ -107,10 +134,14 @@ export function buildIsometricMaze(settings: Settings = {}): IsometricMazeLayout
 }
 
 const point = (x: number, y: number, z: number): MazeVertex => ({ x, y, z });
-const PITCH = 1.65, HALF = 0.57, BRIDGE_HALF = 0.24;
+const PITCH = 1.65;
 
 export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings = {}, passIds: string[] = []): PlotGeometry {
   const layout = buildIsometricMaze(settings), heightScale = number(settings, 'heightScale');
+  const style = settings.blockStyle;
+  const classic = style !== 'arcade' && style !== 'citadel' && style !== 'slabs' && style !== 'mixed';
+  const width = number(settings, 'blockWidth') / 100;
+  const HALF = (classic ? 0.57 : 0.49) * width, BRIDGE_HALF = 0.24 * width;
   const faces: MazeVertex[][] = [], strokes: MazeStroke[] = [], edges = new Set<string>();
   const line = (a: MazeVertex, b: MazeVertex, channel = 'architecture') => {
     const key = [a, b].map(p => `${p.x.toFixed(6)},${p.y.toFixed(6)},${p.z.toFixed(6)}`).sort().join('|') + channel;
@@ -131,13 +162,16 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       for (let y = y0 + 0.13; y < y1 - 0.03; y += 0.13) line(point(x0, y, bottom), point(x0, y, top), 'shading');
     }
   };
-  const centre = (cell: MazeCell) => point(cell.column * PITCH, cell.row * PITCH, 0.48 + cell.level * 0.32 * heightScale);
+  const centre = (cell: MazeCell) => point(cell.column * PITCH, cell.row * PITCH,
+    classic ? 0.48 + cell.level * 0.32 * heightScale : 0.88 + cell.level * 0.26 * heightScale);
   const shading = enabled(settings, 'shading');
+  const routes = new Map<string, MazeVertex[]>();
+  if (!classic) drawMazeBlocks(layout, style, { half: HALF, heightScale, shading, centre, line, face, box, routes });
   box(-HALF - 0.1, -HALF - 0.1, (layout.columns - 1) * PITCH + HALF + 0.1, (layout.rows - 1) * PITCH + HALF + 0.1, -0.2, 0, 'architecture', shading);
   for (const cell of layout.cells) {
     const { x, y, z } = centre(cell);
-    box(x - HALF, y - HALF, x + HALF, y + HALF, 0, z, 'architecture', shading);
-    if (cell.tower && !cell.monument) {
+    if (classic) box(x - HALF, y - HALF, x + HALF, y + HALF, 0, z, 'architecture', shading);
+    if (classic && cell.tower && !cell.monument) {
       // Inlaid roof rings leave a walkable rooftop and distinguish towers in plan view.
       for (const r of [0.22, 0.32, 0.42]) {
         const ring = [point(x - r, y - r, z), point(x + r, y - r, z), point(x + r, y + r, z), point(x - r, y + r, z)];
@@ -151,6 +185,30 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
           const r = 0.21 - tier * 0.045;
           box(x - r, y - r, x + r, y + r, z + (0.12 + tier * 0.11) * heightScale, z + (0.23 + tier * 0.11) * heightScale, 'monuments');
         }
+      } else if (cell.monument === 'belfry') {
+        const tower = (r: number, bottom: number, top: number) =>
+          box(x - r, y - r, x + r, y + r, z + bottom * heightScale, z + top * heightScale, 'monuments');
+        tower(0.19, 0.12, 0.9);
+        tower(0.24, 0.9, 1.0);
+        tower(0.17, 1.0, 1.34);
+        tower(0.22, 1.34, 1.42);
+        const top = z + 1.42 * heightScale;
+        for (const side of [-1, 1]) {
+          const at = (u: number, r: number, level: number) => point(x + u, y + side * r, z + level * heightScale);
+          const segment = (a: MazeVertex, b: MazeVertex) => {
+            line(a, b, 'monuments');
+            const swap = (p: MazeVertex) => point(x + p.y - y, y + p.x - x, p.z);
+            line(swap(a), swap(b), 'monuments');
+          };
+          for (const u of [-0.085, 0.085]) {
+            segment(at(u, 0.19, 0.23), at(u, 0.19, 0.8));
+            segment(at(u, 0.17, 1), at(u, 0.17, 1.19));
+            segment(at(u, 0.17, 1.19), at(0, 0.17, 1.27));
+          }
+          const apex = point(x, y, top + 0.38 * heightScale);
+          face([at(-0.22, 0.22, 1.42), at(0.22, 0.22, 1.42), apex], 'monuments');
+          face([point(x + side * 0.22, y - 0.22, top), point(x + side * 0.22, y + 0.22, top), apex], 'monuments');
+        }
       } else {
         const top = z + 0.7 * heightScale, r = 0.1;
         box(x - r, y - r, x + r, y + r, z + 0.12 * heightScale, top, 'monuments');
@@ -159,8 +217,7 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       }
     }
   }
-  const routes = new Map<string, MazeVertex[]>();
-  for (const cell of layout.cells) for (const next of cell.neighbours.filter(n => n > cell.id)) {
+  if (classic) for (const cell of layout.cells) for (const next of cell.neighbours.filter(n => n > cell.id)) {
     const a = centre(cell), b = centre(layout.cells[next]!), dx = Math.sign(b.x - a.x), dy = Math.sign(b.y - a.y);
     const from = point(a.x + dx * HALF, a.y + dy * HALF, a.z), to = point(b.x - dx * HALF, b.y - dy * HALF, b.z);
     const steps = Math.max(1, Math.ceil(Math.abs(b.z - a.z) / (0.09 * heightScale)));
@@ -233,5 +290,5 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       for (let d = 0; d < length; d += 1.15) if (Math.min(0.55, length - d) > 0.035) emit(d / length, Math.min(length, d + 0.55) / length);
     } else emit(0, 1);
   }
-  return { generator: ISOMETRIC_MAZE.id, paths, generatedAt: new Date().toISOString() };
+  return { generator: ISOMETRIC_MAZE.id, paths: classic ? paths : stitchPaths(paths, 'maze-'), generatedAt: new Date().toISOString() };
 }

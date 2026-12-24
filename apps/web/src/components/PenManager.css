@@ -1,0 +1,74 @@
+.pen-manager {
+  width: min(950px, 96vw);
+  height: min(710px, 92dvh);
+  max-width: 100%;
+  max-height: 100%;
+  padding: 0;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 13px;
+  box-shadow: 0 20px 75px #08170e40;
+}
+.pen-manager[open] { display: grid; grid-template-rows: auto 1fr auto; }
+.pen-manager::backdrop { background: #18201966; }
+.pen-manager header, .pen-manager footer, .pen-actions, .pen-select, .pen-search, .pen-row, .pen-pick {
+  display: flex; align-items: center; gap: 10px;
+}
+.pen-manager header, .pen-manager footer { padding: 14px 22px; background: var(--panel); }
+.pen-manager header { border-bottom: 1px solid var(--line); }
+.pen-manager footer { justify-content: space-between; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.pen-manager header > div { margin-right: auto; }
+.pen-manager h2, .pen-manager h3, .pen-manager p { margin: 0; }
+.pen-manager h2 { font: 500 26px Newsreader, Georgia, serif; }
+.pen-manager h3 { font-size: 17px; }
+.pen-manager p { line-height: 1.6; }
+.pen-manager small { color: var(--muted); font-size: 11px; }
+.pen-body { display: grid; grid-template-columns: 44% 56%; min-height: 0; }
+.pen-browse { display: grid; grid-template-rows: auto auto 1fr; min-height: 0; border-right: 1px solid var(--line); }
+.pen-search { padding: 18px 16px 8px; }
+.pen-search > div { flex: 1; position: relative; }
+.pen-search svg { color: var(--muted); position: absolute; left: 10px; top: 10px; }
+.pen-search input { padding-left: 32px; }
+.pen-search select { width: 110px; }
+.pen-select { padding: 3px 18px 10px; border-bottom: 1px solid var(--line); }
+.pen-manager .pen-select .button { margin-left: auto; }
+.pen-manager .pen-body .button { min-height: 32px; font-size: 12px; padding: 0 10px; }
+.pen-manager input[type=checkbox] { width: 14px; height: 14px; margin: 0; cursor: pointer; accent-color: var(--green); }
+.pen-clear { border: 0; background: none; color: var(--green); text-decoration: underline; cursor: pointer; padding: 2px; font-size: 12px; }
+.pen-rows, .pen-detail { overflow-y: auto; overscroll-behavior: contain; }
+.pen-rows p { padding: 16px; color: var(--muted); }
+.pen-row { padding: 0 14px 0 18px; border-bottom: 1px solid #eeece4; }
+.pen-row:hover { background: var(--panel); }
+.pen-row[aria-current=true] { background: #e9f0e6; box-shadow: inset 3px 0 var(--green); }
+.pen-pick { text-align: left; padding: 10px 0; background: transparent; border: 0; cursor: pointer; flex: 1; min-width: 0; }
+.pen-pick span { min-width: 0; flex: 1; }
+.pen-pick strong, .pen-pick small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pen-pick strong svg { vertical-align: middle; margin-left: 4px; }
+.pen-row:has(.lucide-eye-off) .pen-pick { opacity: 0.6; }
+.pen-pick i, .pen-actions i, .pen-summary i { display: inline-block; border-radius: 50%; width: 24px; height: 24px; flex-shrink: 0; box-shadow: inset 0 0 0 1px #0002; }
+.pen-summary i { vertical-align: middle; width: 14px; height: 14px; margin-left: -4px; border: 1px solid white; }
+.pen-detail { padding: 20px 25px; overflow-wrap: anywhere; }
+.pen-detail .pass-card { background: transparent; border: 0; padding: 0; }
+.pen-detail .stack { gap: 14px; }
+.pen-detail .field-row.compact { margin: 0; gap: 16px; }
+.pen-detail label { font-size: 12px; }
+.pen-detail input, .pen-detail select { font-size: 13px; }
+.pen-detail .pen-name { grid-template-columns: 38px 1fr; }
+.pen-detail .pen-name input[type=color] { height: 36px; }
+.pen-detail .pen-actions label + button { margin: 0 0 0 auto; }
+.pen-linked { padding: 10px; border-radius: 6px; background: #e9f0e6; font-size: 12px; }
+.pen-linked button { display: block; margin-top: 4px; }
+@media (max-width: 1050px) {
+  .pen-shortcut span { display: none; }
+}
+@media (max-width: 740px) {
+  .pen-body { grid-template-columns: 100%; grid-template-rows: 40% 60%; }
+  .pen-manager header { flex-wrap: wrap; }
+  .pen-manager header > div { width: 100%; }
+  .pen-manager header, .pen-manager footer, .pen-detail { padding: 10px 12px; }
+  .pen-browse { border-right: 0; border-bottom: 1px solid var(--line); }
+  .pen-search { padding: 6px 10px; }
+  .pen-manager header .button { padding: 0 8px; }
+}

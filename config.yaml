@@ -1,5 +1,5 @@
 name: Plotbox
-version: 0.3.24
+version: 0.3.25
 slug: plotbox
 description: Local-first pen-plotter artwork editor and G-code generator
 arch:

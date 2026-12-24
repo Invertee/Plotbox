@@ -223,8 +223,10 @@ export function parseSvgLayers(svgText: string, canvas: CanvasSettings, passIds:
   if (sourceRoot.tagName.toLowerCase() !== 'svg') throw new Error('The selected file does not contain an SVG root element.');
   sourceRoot.querySelectorAll('script, foreignObject, image, use, style').forEach((element) => element.remove());
   const root = document.importNode(sourceRoot, true) as unknown as SVGSVGElement;
-  root.setAttribute('width', '1000');
-  root.setAttribute('height', '1000');
+  const trace = root.getAttribute('data-plotbox') === 'ink-trace';
+  const samePaper = trace && !preserveViewport && root.getAttribute('viewBox') === `0 0 ${canvas.widthMm} ${canvas.heightMm}`;
+  root.setAttribute('width', samePaper ? String(canvas.widthMm) : '1000');
+  root.setAttribute('height', samePaper ? String(canvas.heightMm) : '1000');
   if (preserveViewport) root.setAttribute('preserveAspectRatio', 'none');
   root.style.position = 'fixed';
   root.style.left = '-10000px';
@@ -235,13 +237,33 @@ export function parseSvgLayers(svgText: string, canvas: CanvasSettings, passIds:
     const grouped = new Map<string, RawLayer>();
     const graphics = [...root.querySelectorAll<SVGGeometryElement>('path, rect, circle, ellipse, line, polyline, polygon')];
     graphics.forEach((element, elementIndex) => {
+      const tag = element.tagName.toLowerCase();
+      // Keep every original vertex of pen traces. Sampling by length can
+      // replace a narrow curve with a chord, or join separate ink islands.
+      if (trace && (tag === 'polyline' || tag === 'polygon' || tag === 'path')) {
+        const d = element.getAttribute('d') ?? '';
+        if (tag !== 'path' || /^M[\d.,\sMZ-]+Z$/.test(d)) {
+          const matrix = element.getCTM();
+          const shapes = tag === 'path' ? d.split('M').slice(1) : [element.getAttribute('points') ?? ''];
+          const name = sourceLayerName(element, root, elementIndex + 1);
+          const layer = grouped.get(name) ?? { name, category: 'ink-trace', paths: [] };
+          for (const shape of shapes) {
+            const values = shape.replace(/Z\s*$/, '').trim().split(/[\s,]+/).map(Number);
+            if (values.length < 4 || values.length % 2 || !values.every(Number.isFinite)) continue;
+            const points: Point[] = [];
+            for (let i = 0; i < values.length; i += 2) points.push(transformPoint(new DOMPoint(values[i], values[i + 1]), matrix));
+            layer.paths.push({ id: 'ink-' + layer.paths.length, points, closed: tag !== 'polyline' });
+          }
+          if (layer.paths.length) grouped.set(name, layer);
+          return;
+        }
+      }
       let length = 0;
       try { length = element.getTotalLength(); } catch { return; }
       if (!Number.isFinite(length) || length <= 0) return;
       const sampleCount = Math.max(2, Math.min(600, Math.ceil(length / 3)));
       const matrix = element.getCTM();
       const points = Array.from({ length: sampleCount + 1 }, (_, pointIndex) => transformPoint(element.getPointAtLength(length * pointIndex / sampleCount), matrix));
-      const tag = element.tagName.toLowerCase();
       const closed = ['rect', 'circle', 'ellipse', 'polygon'].includes(tag) || (tag === 'path' && /z\s*$/i.test(element.getAttribute('d')?.trim() ?? ''));
       if (closed && points.length > 2 && Math.hypot(points[0]!.x - points[points.length - 1]!.x, points[0]!.y - points[points.length - 1]!.y) < 0.001) points.pop();
       const name = sourceLayerName(element, root, elementIndex + 1);
@@ -250,7 +272,13 @@ export function parseSvgLayers(svgText: string, canvas: CanvasSettings, passIds:
       grouped.set(name, layer);
     });
     if (!grouped.size) throw new Error('No supported paths or shapes were found in this SVG.');
-    return toPlotLayers(fitRawLayers([...grouped.values()], canvas, preserveViewport ? { minX: 0, minY: 0, maxX: 1000, maxY: 1000 } : undefined), passIds);
+    const layers = [...grouped.values()];
+    if (samePaper) {
+      const area = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
+      if (layers.every(layer => layer.paths.every(path => path.points.every(({ x, y }) =>
+        x >= area.minX && x <= area.maxX && y >= area.minY && y <= area.maxY)))) return toPlotLayers(layers, passIds);
+    }
+    return toPlotLayers(fitRawLayers(layers, canvas, preserveViewport ? { minX: 0, minY: 0, maxX: 1000, maxY: 1000 } : undefined), passIds);
   } finally {
     root.remove();
   }

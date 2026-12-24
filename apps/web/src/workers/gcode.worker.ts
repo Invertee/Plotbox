@@ -2,7 +2,7 @@
 import type { GCodeSettings, PenProfile, PlotGeometry, PlotPass } from '@plotter/core';
 import type { OutputPage } from '@plotter/geometry';
 import { api } from '../api';
-import { generateGCode, finitePathSegments } from '@plotter/gcode';
+import { generateGCode, finitePathSegments, mergedPenPaths } from '@plotter/gcode';
 
 type GCodeJob = {
   jobId: number;
@@ -54,7 +54,7 @@ scope.onmessage = async (event: MessageEvent<GCodeJob>) => {
     scope.postMessage({ type: 'progress', jobId: job.jobId, value: 0.03, message: `Preparing ${geometry.paths.length.toLocaleString()} paths` });
     if (job.settings.deoverlap) {
       scope.postMessage({ type: 'progress', jobId: job.jobId, value: 0.05, message: 'Removing overlapping pen strokes' });
-      geometry.paths = await cleanPenPasses(job, geometry.paths);
+      geometry.paths = await cleanPenPasses(job, mergedPenPaths(geometry.paths, job.passes));
     }
     const documents = generateGCode(job.projectName, geometry, job.passes, job.pens, job.settings, job.page, job.split, (value, message) => {
       scope.postMessage({ type: 'progress', jobId: job.jobId, value, message });

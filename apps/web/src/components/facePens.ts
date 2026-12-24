@@ -11,7 +11,8 @@ export function facePens(
     passes: passes.filter((p) => !isFacePass(p.id)),
     pens: pens.filter((p) => !isFacePass(p.id)),
   };
-  const base = other.pens.find((p) => p.id === other.passes[0]?.penId);
+  const first = other.passes[0];
+  const base = other.pens.find((p) => p.id === (first?.separatePenId ?? first?.penId));
   if (!faceAccents(settings) || !base) return other;
   // Keep the project's existing pens (and their calibrations) intact.
   // Active passes are plotted in array order, so outlines go on last.

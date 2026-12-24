@@ -17,7 +17,7 @@ export function geometryPenKey(state: ProjectState): string {
       [FACE_GENERATOR.id, GLYPHSCAPE.id, 'raster.colour-separation', 'raster.continuous-scribble', 'raster.paint-scribble', 'raster.straight-lines'].includes(algorithmId)) {
     return JSON.stringify(passes.map(pass => [pass.id, pens.find(pen => pen.id === pass.penId)?.widthMm ?? 0.3]));
   }
-  if (algorithmId === 'raster.tonal-area-fill' || (algorithmId === 'raster.stipple' && state.algorithmSettings.distribution !== 'scatter')) {
+  if (algorithmId === 'raster.ink-trace' || algorithmId === 'raster.tonal-area-fill' || (algorithmId === 'raster.stipple' && state.algorithmSettings.distribution !== 'scatter')) {
     return JSON.stringify(pens.find(pen => pen.id === passes[0]?.penId)?.widthMm ?? 0.3);
   }
   return '';

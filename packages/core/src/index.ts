@@ -152,6 +152,8 @@ export interface PlotPass {
   id: string;
   name: string;
   penId: string;
+  /** While merged, penId is the shared tool and this keeps the original calibration available. */
+  separatePenId?: string;
   enabled: boolean;
   rasterTransform?: PassTransform;
 }

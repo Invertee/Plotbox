@@ -4,7 +4,7 @@ import { calculateImagePlacement, drawableBounds, clipLine, passTransform } from
 import { generateRelief, generateIsometric, addPaintPressure, generateSpiroglyph, generateSpiralBlocks, generateScanlines, generateColourSeparation, generateColourTonalAreaFill, generateScribbleColourUnderlay, generateTonalAreaFill, traceRasterContours, generateContinuousScribble, generateStraightLinePortrait } from '@plotter/algorithms';
 import { turtleDraw } from 'turtletoy';
 import { turtleDrawings, type TurtlePassDrawing } from '@plotter/core';
-import { tonalStipple, isColourVariant, generateColourRaster } from '@plotter/algorithms';
+import { tonalStipple, isColourVariant, generateColourRaster, INK_TRACE, generateInkTrace } from '@plotter/algorithms';
 
 import { FACE_GENERATOR, generateFaces, GLYPHSCAPE, generateGlyphscape, TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
 import { generateAlgorithm, generateVectorLayers, generateMapTitle, generateMapAnnotations, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, generateLinearBlocks } from '@plotter/algorithms';
@@ -172,6 +172,15 @@ function rasterGeometry(job: Job, prepared?: Float32Array): PlotGeometry {
   const drawingPassIds = job.passes.filter(pass => !pass.id.startsWith('scribble-colour-pass-')).map(pass => pass.id);
   const primary = drawingPassIds[0] ?? job.passIds[0] ?? 'pass-1';
   const secondary = drawingPassIds[1] ?? primary;
+  if (job.algorithmId === INK_TRACE.id) {
+    const pass = job.passes.find(item => item.id === primary);
+    return generateInkTrace({
+      width, height, luminance, rgba: job.imageData.data, bounds, placement, passId: primary,
+      penWidth: job.pens.find(pen => pen.id === pass?.penId)?.widthMm ?? 0.3,
+      threshold: job.preprocess.threshold, settings: job.settings,
+      progress: (value, message) => progress(job.jobId, value, message),
+    });
+  }
   const paths: PlotPath[] = [];
   let pathIndex = 0;
   const sample = (x: number, y: number) => {
