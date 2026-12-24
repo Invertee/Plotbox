@@ -22,7 +22,8 @@ import { InsectPanel } from './InsectPanel';
 import { ensureGlyphscapePens, GlyphscapePanel, stampGlyph, type Stamp } from './GlyphscapePanel';
 import { FacePanel } from './FacePanel';
 import { facePens, isFacePass } from './facePens';
-import { turtleDrawings, type TurtlePassDrawing } from '@plotter/core';
+import { isColourVariant } from '@plotter/algorithms';
+import { turtleDrawings, type TurtlePassDrawing, type PassTransform } from '@plotter/core';
 import { ColourSeparationPanel } from './ColourSeparationPanel';
 import { LinearBlocksPanel, LINEAR_LAYOUT_KEYS } from './LinearBlocksPanel';
 import { MosaicPassMenu } from './MosaicPassMenu';
@@ -250,7 +251,9 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   const turtlePlacementKey = JSON.stringify(project?.state.turtlePlacement ?? DEFAULT_TURTLE_PLACEMENT);
   const sourceImage = project?.state.sourceImage;
   const canvasKey = JSON.stringify(project ? [project.state.canvas.widthMm, project.state.canvas.heightMm, project.state.canvas.marginMm] : []);
-  const passIds = project?.state.passes.map((pass) => pass.id).join(',') ?? '';
+  // The v2 sampler creates its own colour IDs. Adding the resulting pens to
+  // the project should not trigger a second render of the same image.
+  const passIds = algorithmId && isColourVariant(algorithmId) ? '' : project?.state.passes.map((pass) => pass.id).join(',') ?? '';
   const mosaicPenPassesKey = algorithmId === 'raster.linear-blocks' && ['mosaic', 'shapes'].includes(String(project?.state.algorithmSettings.sectionAxis)) && ['alternating', 'random'].includes(String(project?.state.algorithmSettings.mosaicPenMode))
     ? project?.state.passes.filter(pass => pass.enabled && !pass.id.startsWith('scribble-colour-pass-')).map(pass => pass.id).join(',') ?? '' : '';
   const layersKey = JSON.stringify(project?.state.layers ?? []);
@@ -340,10 +343,18 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     ? ['raster.tonal-area-fill', 'raster.colour-tonal-area-fill', 'raster.colour-separation'].includes(algorithm.id)
     : project.mode === 'raster' ? algorithm.group === 'raster' : algorithm.group !== 'raster');
   const definition = ALGORITHMS.find((item) => item.id === state.algorithmId);
+  const colourVariant = isColourVariant(state.algorithmId);
+  const automaticColours = colourVariant || state.algorithmId === 'raster.colour-separation' || state.algorithmId === 'raster.colour-tonal-area-fill';
+  const paletteKeys = ['colourCount', 'minRegionPixels', 'skipPaper', 'paperCutoff', 'cleanEdges'];
   const updateAlgorithm = (nextId: string) => {
     const algorithmSettings = algorithmDefaults(nextId);
-    const base = state.algorithmId === FACE_GENERATOR.id ? facePens(state, {}) : state;
-    const tools = nextId === 'raster.continuous-scribble' ? {} : ensureScribbleColourPasses([], base.passes, base.pens);
+    const nextVariant = isColourVariant(nextId);
+    if (nextVariant && colourVariant) {
+      for (const key of paletteKeys) algorithmSettings[key] = state.algorithmSettings[key] ?? algorithmSettings[key]!;
+    }
+    const base = state.algorithmId === FACE_GENERATOR.id ? facePens(state, {})
+      : colourVariant !== nextVariant ? resetColours() : state;
+    const tools = nextId === 'raster.continuous-scribble' ? { passes: base.passes, pens: base.pens } : ensureScribbleColourPasses([], base.passes, base.pens);
     updateState({
       algorithmId: nextId, algorithmSettings,
       layers: state.layers.map(layer => ({ ...layer, algorithmId: nextId })),
@@ -361,10 +372,8 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       updateState({ algorithmSettings, ...(count > state.passes.length ? ensureGlyphscapePens(state, count) : {}) });
       return;
     }
-    const paletteKeys = ['colourCount', 'minRegionPixels', 'skipPaper', 'paperCutoff', 'cleanEdges'];
     const changesPalette = paletteKeys.some(key => state.algorithmSettings[key] !== algorithmSettings[key]);
-    const usesAutomaticColours = state.algorithmId === 'raster.colour-separation' || state.algorithmId === 'raster.colour-tonal-area-fill';
-    updateState({ algorithmSettings, ...(usesAutomaticColours && changesPalette ? resetColours() : {}) });
+    updateState({ algorithmSettings, ...(automaticColours && changesPalette ? resetColours() : {}) });
   };
   const importImage = (file?: File) => {
     if (!file) return;
@@ -406,7 +415,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       <Panel title="Source" open>
         {(project.mode === 'raster' || project.mode === 'engraving') && <div className="stack">
           <label className="file-drop"><FileImage /><span><strong>{state.sourceImage ? 'Replace image' : 'Import raster image'}</strong><small>PNG, JPEG or WebP</small></span><input type="file" accept="image/*" onChange={(event) => importImage(event.target.files?.[0])} /></label>
-          {state.sourceImage && <><img className="source-thumb" style={state.algorithmId === 'raster.colour-separation' || state.algorithmId === 'raster.colour-tonal-area-fill' ? { filter: 'none' } : undefined} src={state.sourceImage} alt="Imported source" /><div className="source-placement">
+          {state.sourceImage && <><img className="source-thumb" style={automaticColours ? { filter: 'none' } : undefined} src={state.sourceImage} alt="Imported source" /><div className="source-placement">
             <label>Fit inside safe area<select value={state.rasterPlacement.fit} onChange={(event) => updateState({ rasterPlacement: { ...state.rasterPlacement, fit: event.target.value as ProjectState['rasterPlacement']['fit'] } })}><option value="contain">Contain — show all</option><option value="cover">Cover — crop to fill</option><option value="stretch">Stretch — fill exactly</option></select></label>
             <RangeField label="Image scale" unit="%" value={state.rasterPlacement.scalePercent} min={10} max={300} step={5} onChange={(value) => updateState({ rasterPlacement: { ...state.rasterPlacement, scalePercent: value } })} />
             <div className="field-row compact"><label>Offset X (mm)<NumberInput step="1" value={state.rasterPlacement.offsetXmm} onValueChange={nextValue => updateState({ rasterPlacement: { ...state.rasterPlacement, offsetXmm: nextValue } })} /></label><label>Offset Y (mm)<NumberInput step="1" value={state.rasterPlacement.offsetYmm} onValueChange={nextValue => updateState({ rasterPlacement: { ...state.rasterPlacement, offsetYmm: nextValue } })} /></label></div>
@@ -432,10 +441,29 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         <button className="button quiet full" onClick={() => updateState({ preprocess: { ...DEFAULT_PREPROCESS } })}><RefreshCw size={15} /> Reset preprocessing</button>
       </Panel>}
       {(project.mode === 'raster' || project.mode === 'engraving' || project.mode === 'generative') && <Panel title={project.mode === 'engraving' ? 'Engraving pattern' : project.mode === 'raster' ? 'Vectorisation' : 'Generator'} open>
-        <label>Algorithm<select value={state.algorithmId} onChange={(event) => updateAlgorithm(event.target.value)}>{algorithms.filter(algorithm => algorithm.id !== GLYPHSCAPE.id).map((algorithm) => <option value={algorithm.id} key={algorithm.id}>{algorithm.name}</option>)}
+        <label>Algorithm<select value={state.algorithmId} onChange={(event) => updateAlgorithm(event.target.value)}>{algorithms.filter(algorithm => algorithm.id !== GLYPHSCAPE.id && !isColourVariant(algorithm.id)).map((algorithm) => <option value={algorithm.id} key={algorithm.id}>{algorithm.name}</option>)}
+          {project.mode === 'raster' && <optgroup label="Colour separation &amp; stippling">{algorithms.filter(a => isColourVariant(a.id)).map(a => <option value={a.id} key={a.id}>{a.name}</option>)}</optgroup>}
           {project.mode === 'generative' && <optgroup label="Illustrated scenes"><option value={GLYPHSCAPE.id}>Glyphscape</option></optgroup>}</select></label>
         {state.algorithmId === 'generative.insectdraw' && <InsectPanel state={state} updateState={updateState} />}
-        {state.algorithmId === 'raster.stipple' && state.algorithmSettings.distribution !== 'scatter' && <>
+        {colourVariant && <>
+          <p className="panel-copy">Each detected colour gets a pen pass. Adjust inks here or rotate and scale each colour in Pens &amp; passes. The dot limit covers the whole image.</p>
+          <div className="raster-inks">{state.passes.filter(pass => pass.id.startsWith('colour-pass-')).map(pass => {
+            const pen = state.pens.find(p => p.id === pass.penId);
+            return pen && <input key={pass.id} type="color" value={pen.color} title={pass.name} aria-label={pass.name + ' ink'}
+              onChange={e => updateState({ pens: state.pens.map(p => p === pen ? { ...p, color: e.target.value } : p) })} />;
+          })}</div>
+        </>}
+        {state.algorithmId === 'generative.truchet-v2' && <>
+          <div className="field-row compact">
+            <button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, loopEdges: false,
+              tileSize: 20, lineCount: 12, bandWidth: 88, variation: 1, density: 1, weave: 'random' })}>Dense coils</button>
+            <button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, loopEdges: true,
+              tileSize: 27, lineCount: 9, bandWidth: 61, variation: 0.8, density: 1, weave: 'random' })}>Looped ribbons</button>
+          </div>
+          <p className="panel-copy">Wider bands overlap. Crossing clearance leaves a gap in the lower lines for the pen above. Use a width above 42% for crossings.</p>
+          <button className="button quiet full" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, seed: Math.floor(Math.random() * 999999) + 1 })}><RefreshCw size={15} /> Shuffle tiles</button>
+        </>}
+        {['raster.stipple', 'raster.stipple-v2'].includes(state.algorithmId) && state.algorithmSettings.distribution !== 'scatter' && <>
           <div className="field-row compact">
             <button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings,
               liftPaper: false, shadowDot: 0.6, whitePoint: 238, blackPoint: 30, tonePower: 1.3, jitter: 78, edgeWeight: 42, inkCoverage: 100 })}>Portrait</button>
@@ -568,6 +596,30 @@ function BorderPanel({ state, updateState }: { state: ProjectState; updateState:
   </>;
 }
 
+const aligned: PassTransform = { scalePercent: 100, rotationDegrees: 0, offsetXmm: 0, offsetYmm: 0 };
+
+function PassSlider({ name, angle, value, change }: { name: string; angle?: boolean; value: number; change: (v: number) => void }) {
+  const label = name + (angle ? ' rotation' : ' scale');
+  const min = angle ? -180 : 1, max = angle ? 180 : 300;
+  return <div className="range-field">
+    <span>{label} ({angle ? '°' : '%'})<NumberInput aria-label={label} min={min} max={max} step="0.1" value={value}
+      onValueChange={n => change(Math.max(min, Math.min(max, n)))} /></span>
+    <input type="range" aria-label={label} min={min} max={max} step={0.1} value={value}
+      onChange={event => change(Number(event.target.value))} />
+  </div>;
+}
+
+function PassPlacement({ name, value, change }: { name: string; value: PassTransform; change: (patch: Partial<PassTransform>) => void }) {
+  return <>
+    <PassSlider name={name} value={value.scalePercent} change={scalePercent => change({ scalePercent })} />
+    <PassSlider name={name} angle value={value.rotationDegrees ?? 0} change={rotationDegrees => change({ rotationDegrees })} />
+    <div className="field-row compact">
+      <label>X (mm)<NumberInput step="0.1" value={value.offsetXmm} onValueChange={offsetXmm => change({ offsetXmm })} /></label>
+      <label>Y (mm)<NumberInput step="0.1" value={value.offsetYmm} onValueChange={offsetYmm => change({ offsetYmm })} /></label>
+    </div>
+  </>;
+}
+
 function TurtlePlacementPanel({ state, updateState, rendering, redraw }: { state: ProjectState; updateState: (update: Partial<ProjectState>) => void; rendering: boolean; redraw: () => void }) {
   const placement = state.turtlePlacement;
   const drawings = turtleDrawings(placement, state.passes[1]?.id);
@@ -585,7 +637,7 @@ function TurtlePlacementPanel({ state, updateState, rendering, redraw }: { state
       extra.pens = [...state.pens, pen];
       extra.passes = [...state.passes, { id, name: 'Pass ' + index, penId: pen.id, enabled: true }];
     }
-    const drawing: TurtlePassDrawing = { source: 'copy', scalePercent: 100, offsetXmm: 0.5, offsetYmm: 0.5 };
+    const drawing: TurtlePassDrawing = { source: 'copy', ...aligned };
     updateState({ ...extra, turtlePlacement: { ...placement, secondPass: false, drawings: { ...drawings, [id]: drawing } } });
   };
   return <>
@@ -605,6 +657,8 @@ function TurtlePlacementPanel({ state, updateState, rendering, redraw }: { state
       <button className="button quiet full" onClick={() => change({ fit: DEFAULT_TURTLE_PLACEMENT.fit, scalePercent: DEFAULT_TURTLE_PLACEMENT.scalePercent, offsetXmm: 0, offsetYmm: 0 })}>Reset TurtleToy canvas</button>
     </div>
     <strong>{state.passes[0]?.name} · Main drawing</strong>
+    <PassSlider name={state.passes[0]?.name ?? 'Main'} angle value={placement.mainRotationDegrees ?? 0}
+      change={mainRotationDegrees => change({ mainRotationDegrees })} />
     <label>TurtleToy code<textarea rows={10} spellCheck={false} value={script}
       onChange={event => updateState({ algorithmSettings: { ...state.algorithmSettings, script: event.target.value } })} /></label>
     <label className="check-field"><input type="checkbox" checked={!!state.algorithmSettings.ignoreFirstDraw}
@@ -633,25 +687,16 @@ function TurtlePlacementPanel({ state, updateState, rendering, redraw }: { state
           <label className="check-field"><input type="checkbox" checked={!!drawing.ignoreFirstDraw}
             onChange={event => edit({ ignoreFirstDraw: event.target.checked })} /> Ignore first draw line</label>
         </>}
-        <label className="range-field">
-          <span>{pass.name} scale (%)<NumberInput min={1} max={300} step="0.1" value={drawing.scalePercent}
-            onValueChange={value => edit({ scalePercent: Math.max(1, Math.min(300, value)) })} /></span>
-          <input type="range" aria-label={pass.name + ' scale'} min={1} max={300} step={0.1}
-            value={drawing.scalePercent} onChange={event => edit({ scalePercent: Number(event.target.value) })} />
-        </label>
+        <PassPlacement name={pass.name} value={drawing} change={edit} />
         <div className="field-row compact">
-          <label>X (mm)<NumberInput step="0.1" value={drawing.offsetXmm} onValueChange={offsetXmm => edit({ offsetXmm })} /></label>
-          <label>Y (mm)<NumberInput step="0.1" value={drawing.offsetYmm} onValueChange={offsetYmm => edit({ offsetYmm })} /></label>
-        </div>
-        <div className="field-row compact">
-          <button className="button quiet" onClick={() => edit({ scalePercent: 100, offsetXmm: 0, offsetYmm: 0 })}>Reset position</button>
+          <button className="button quiet" onClick={() => edit(aligned)}>Reset position</button>
           <button className="button quiet" onClick={remove}>Remove</button>
         </div>
         {!pass.enabled && <small>Enable {pass.name} in Pens &amp; passes to include this drawing.</small>}
       </fieldset>;
     })}
     <button className="button quiet full" onClick={add}>Add drawing pass</button>
-    <p className="panel-copy">Scale each pass around the canvas centre, then offset it in millimetres. The canvas settings above apply to every pass.</p>
+    <p className="panel-copy">Each pass turns clockwise around the canvas centre before its offset is applied. Set pen colours in Pens &amp; passes.</p>
   </>;
 }
 
@@ -682,6 +727,14 @@ function PenPassEditor({ state, updateState, cutting, engraving, onCapturePaintW
         ...(state.algorithmId === GLYPHSCAPE.id ? { algorithmSettings: { ...state.algorithmSettings, colourCount: Math.min(Number(state.algorithmSettings.colourCount), state.passes.length - 1) } } : {}),
       })}><Trash2 /></button>}</div>
       <label>Pass name<input value={pass.name} onChange={(event) => updatePass(pass.id, { name: event.target.value })} /></label>
+      {isColourVariant(state.algorithmId) && pass.id.startsWith('colour-pass-') && <details>
+        <summary>Rotate, scale and offset</summary>
+        <div className="stack">
+          <PassPlacement name={pass.name} value={pass.rasterTransform ?? aligned}
+            change={patch => updatePass(pass.id, { rasterTransform: { ...aligned, ...pass.rasterTransform, ...patch } })} />
+          <button className="button quiet" onClick={() => updatePass(pass.id, { rasterTransform: undefined })}>Reset position</button>
+        </div>
+      </details>}
       <label>Media type<select value={pen.mediaType ?? 'pen'} onChange={(event) => { const mediaType = event.target.value as PenProfile['mediaType']; updatePen(pen.id, mediaType === 'paint' ? { mediaType, paintReloadDistanceMm: pen.paintReloadDistanceMm ?? 150, paintDipDwellSeconds: pen.paintDipDwellSeconds ?? 0.5, paintUsePressure: pen.paintUsePressure ?? true, paintMaxPressureZ: pen.paintMaxPressureZ ?? pen.zDown - 1 } : mediaType === 'blade' ? { mediaType, bladeAngleStep: pen.bladeAngleStep ?? 15 } : mediaType === 'rotary' ? { mediaType, rotaryControl: pen.rotaryControl ?? 'manual', rotaryRpm: pen.rotaryRpm ?? 12000, rotarySpinupSeconds: pen.rotarySpinupSeconds ?? 2 } : { mediaType }); }}><option value="pen">Pen</option><option value="paint">Paint / brush</option><option value="blade">Fixed straight blade</option><option value="rotary">Rotary engraver</option></select></label>
       <div className="pen-name"><input type="color" value={pen.color} onChange={(event) => updatePen(pen.id, { color: event.target.value })} /><input value={pen.name} onChange={(event) => updatePen(pen.id, { name: event.target.value })} /></div>
       <div className="field-row compact"><label>{pen.mediaType === 'paint' ? 'Brush width' : pen.mediaType === 'blade' ? 'Cut width' : pen.mediaType === 'rotary' ? 'Bit mark width' : 'Width'}<NumberInput min="0.01" step="0.1" value={pen.widthMm} onValueChange={nextValue => updatePen(pen.id, { widthMm: nextValue })} /></label><label>XY feed<NumberInput min="1" step="100" value={pen.xyFeed} onValueChange={nextValue => updatePen(pen.id, { xyFeed: nextValue })} /></label></div>
@@ -902,7 +955,13 @@ function CanvasPreview({ state, placeGlyph, geometry, updateState, selectedRegio
     scheduleDraw();
     const observer = new ResizeObserver(scheduleDraw);
     observer.observe(preview);
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
+    const restore = () => { strokeCache.dispose(); scheduleDraw(); };
+    preview.addEventListener('contextrestored', restore);
+    return () => {
+      preview.removeEventListener('contextrestored', restore);
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
   }, [annotationHitAreas, canvas.heightMm, canvas.marginMm, canvas.paperColour, canvas.widthMm, draggingAnnotationId, hoveredAnnotationId, styleKey, visibilityKey, previewGroups, strokeCache, quality, detailZoom, selectedRegion, selectedFace, mosaicMenu, mosaicSections]);
 
   return <div className={`canvas-stage${faces ? ' face-stage' : fitPaper ? ' fit-paper-stage' : ''}${hoveredAnnotationId ? ' annotation-hover' : ''}${draggingAnnotationId ? ' annotation-dragging' : ''}`} onWheelCapture={(event) => { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); zoom(event.deltaY < 0 ? 1.12 : 0.89, { x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 }); }} onPointerMove={(event) => {

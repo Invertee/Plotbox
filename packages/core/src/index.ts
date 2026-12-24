@@ -153,6 +153,7 @@ export interface PlotPass {
   name: string;
   penId: string;
   enabled: boolean;
+  rasterTransform?: PassTransform;
 }
 
 export interface SourcePath {
@@ -412,17 +413,22 @@ export const DEFAULT_RASTER_PLACEMENT: RasterPlacementSettings = {
   offsetYmm: 0,
 };
 
-export interface TurtlePassDrawing {
-  source: 'copy' | 'script';
-  script?: string;
-  ignoreFirstDraw?: boolean;
+export interface PassTransform {
+  rotationDegrees?: number;
   scalePercent: number;
   offsetXmm: number;
   offsetYmm: number;
 }
 
+export interface TurtlePassDrawing extends PassTransform {
+  source: 'copy' | 'script';
+  script?: string;
+  ignoreFirstDraw?: boolean;
+}
+
 /** Controls how TurtleToy's 200 × 200 logical drawing space maps to the drawable paper area. */
 export interface TurtlePlacementSettings {
+  mainRotationDegrees?: number;
   fit: 'contain' | 'cover' | 'stretch';
   scalePercent: number;
   offsetXmm: number;
@@ -443,6 +449,7 @@ export function turtleDrawings(placement: TurtlePlacementSettings, secondId?: st
 }
 
 export const DEFAULT_TURTLE_PLACEMENT: TurtlePlacementSettings = {
+  mainRotationDegrees: 0,
   fit: 'contain',
   scalePercent: 100,
   offsetXmm: 0,

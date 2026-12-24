@@ -78,7 +78,9 @@ export class PreviewStrokeCache {
       const canvas = this.createCanvas();
       canvas.width = maskWidth;
       canvas.height = maskHeight;
-      const coverage = canvas.getContext('2d');
+      // Many thousands of tiny strokes in several high-resolution ink masks
+      // can exhaust the GPU command buffer. Rasterise dense masks on the CPU.
+      const coverage = canvas.getContext('2d', { willReadFrequently: group.paths.length >= 1000 });
       if (!coverage) { this.stroke(context, group, style); return; }
       coverage.setTransform(scaleX, 0, 0, scaleY, -left, -top);
       coverage.lineCap = 'round';

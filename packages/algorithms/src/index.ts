@@ -1,5 +1,9 @@
 import { hatchSourcePath } from './vectorHatching';
 import { tileRandom } from './tileRandom';
+import { WOVEN_TRUCHET, wovenTruchet } from './wovenTruchet';
+import { colourVariants } from './colourVariants';
+export { isColourVariant } from './colourVariants';
+export { generateColourRaster } from './colourRaster';
 import { GLYPHSCAPE, generateGlyphscape } from './glyphscape';
 export { GLYPHSCAPE, generateGlyphscape, glyphPreview, themes as glyphThemes, themeNames as glyphThemeNames, readPins as glyphPins, type Pin as GlyphPin } from './glyphscape';
 import { FACE_GENERATOR, generateFaces } from './faces';
@@ -52,7 +56,7 @@ export interface AlgorithmDefinition {
   worker?: boolean;
 }
 
-export const ALGORITHMS: AlgorithmDefinition[] = [
+const originals: AlgorithmDefinition[] = [
   TEXT_DESIGN,
   INSECT,
   FACE_GENERATOR,
@@ -316,6 +320,7 @@ export const ALGORITHMS: AlgorithmDefinition[] = [
     ], default: 'none' },
     { key: 'variation', label: 'Orientation variation', type: 'range', min: 0, max: 1, step: 0.05, default: 1 },
   ] },
+  WOVEN_TRUCHET,
   { id: 'generative.guilloche', name: 'Guilloché', group: 'generative', controls: [
     { key: 'design', label: 'Pattern design', type: 'select', options: [
       { value: 'rose', label: 'Rose engine' },
@@ -343,6 +348,8 @@ export const ALGORITHMS: AlgorithmDefinition[] = [
     { key: 'ignoreFirstDraw', label: 'Ignore first draw line', type: 'boolean', default: false },
   ] },
 ];
+
+export const ALGORITHMS: AlgorithmDefinition[] = [...originals, ...colourVariants(originals)];
 
 export const VECTOR_ALGORITHMS: AlgorithmDefinition[] = [
   { id: 'vector.outline', name: 'Outline', group: 'foundation', controls: [] },
@@ -837,6 +844,7 @@ export function generateAlgorithm(id: string, canvas: CanvasSettings, settings: 
   if (id === FACE_GENERATOR.id) return generateFaces(canvas, settings, passIds, onProgress);
   if (id === GLYPHSCAPE.id) return generateGlyphscape(canvas, settings, passIds, onProgress);
   if (id === ISOMETRIC_MAZE.id) return generateIsometricMaze(canvas, settings, passIds);
+  if (id === WOVEN_TRUCHET.id) return wovenTruchet(canvas, settings, passIds, onProgress);
   const bounds = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
   const primary = passIds[0] ?? 'pass-1';
   const secondary = passIds[1] ?? primary;

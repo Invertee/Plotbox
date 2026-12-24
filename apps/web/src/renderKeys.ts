@@ -1,9 +1,18 @@
 import type { ProjectState } from '@plotter/core';
-import { FACE_GENERATOR, GLYPHSCAPE, linearMosaicAutomaticPassId, linearMosaicOverrides } from '@plotter/algorithms';
+import { FACE_GENERATOR, GLYPHSCAPE, isColourVariant, linearMosaicAutomaticPassId, linearMosaicOverrides } from '@plotter/algorithms';
 
-/** Tool calibration is an export concern; only physical widths affect geometry. */
+/** Include only pen widths and placements that can change the drawn paths. */
 export function geometryPenKey(state: ProjectState): string {
   const { algorithmId, passes, pens } = state;
+  if (isColourVariant(algorithmId)) {
+    const fallback = pens[0]?.widthMm ?? 0.3;
+    const overrides = passes.flatMap(pass => {
+      if (!pass.id.startsWith('colour-pass-')) return [];
+      const width = pens.find(pen => pen.id === pass.penId)?.widthMm ?? fallback;
+      return pass.rasterTransform || width !== fallback ? [[pass.id, pass.rasterTransform, width]] : [];
+    });
+    return JSON.stringify([fallback, overrides]);
+  }
   if ((algorithmId.startsWith('isometric.') && state.isometric?.fillMode === 'solid') ||
       [FACE_GENERATOR.id, GLYPHSCAPE.id, 'raster.colour-separation', 'raster.continuous-scribble', 'raster.paint-scribble', 'raster.straight-lines'].includes(algorithmId)) {
     return JSON.stringify(passes.map(pass => [pass.id, pens.find(pen => pen.id === pass.penId)?.widthMm ?? 0.3]));

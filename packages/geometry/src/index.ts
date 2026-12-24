@@ -4,6 +4,7 @@ export { BITMAP_FONT } from './bitmapFont';
 export { greetingCardLayout, type OutputPage } from './greetingCard';
 export { handDrawnGeometry, strokeNoise, strokeSeed } from './handDrawn';
 export { applyPlotBorder, BORDER_LAYER_ID } from './borders';
+export { passTransform, clipLine } from './passTransform';
 
 export interface Bounds { minX: number; minY: number; maxX: number; maxY: number }
 

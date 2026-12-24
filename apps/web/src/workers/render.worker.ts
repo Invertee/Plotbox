@@ -1,10 +1,10 @@
 /// <reference lib="webworker" />
 import type { ProjectMode, ProjectState, TerrainData, ReliefSettings, PlotLayer, IsometricSettings, IsometricGlyph, CanvasSettings, ColourSeparationSettings, PenProfile, PlotPass, PlotGeometry, PlotPath, Point, PreprocessSettings, RasterPlacementSettings, TurtlePlacementSettings } from '@plotter/core';
-import { calculateImagePlacement, drawableBounds, type Bounds } from '@plotter/geometry';
+import { calculateImagePlacement, drawableBounds, clipLine, passTransform } from '@plotter/geometry';
 import { generateRelief, generateIsometric, addPaintPressure, generateSpiroglyph, generateSpiralBlocks, generateScanlines, generateColourSeparation, generateColourTonalAreaFill, generateScribbleColourUnderlay, generateTonalAreaFill, traceRasterContours, generateContinuousScribble, generateStraightLinePortrait } from '@plotter/algorithms';
 import { turtleDraw } from 'turtletoy';
 import { turtleDrawings, type TurtlePassDrawing } from '@plotter/core';
-import { tonalStipple } from '@plotter/algorithms';
+import { tonalStipple, isColourVariant, generateColourRaster } from '@plotter/algorithms';
 
 import { FACE_GENERATOR, generateFaces, GLYPHSCAPE, generateGlyphscape, TEXT_DESIGN, generateTextDesign } from '@plotter/algorithms';
 import { generateAlgorithm, generateVectorLayers, generateMapTitle, generateMapAnnotations, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, generateLinearBlocks } from '@plotter/algorithms';
@@ -147,20 +147,28 @@ function pathLength(points: Point[]): number {
   return length;
 }
 
-function rasterGeometry(job: Job): PlotGeometry {
+function rasterGeometry(job: Job, prepared?: Float32Array): PlotGeometry {
   if (!job.imageData) throw new Error('Import an image before running a raster algorithm.');
   if (job.algorithmId === 'raster.colour-separation') {
     progress(job.jobId, 0.1, 'Separating colours and connected regions');
     return generateColourSeparation(job.imageData, job.canvas, job.rasterPlacement, job.settings, job.colourSeparation, job.passes, job.pens,
       job.mode === 'engraving' ? { defaultTreatment: { fill: 'solid', outline: true } } : {});
   }
-  progress(job.jobId, 0.04, 'Preprocessing image');
-  const luminance = preprocessImage(job.imageData, job.preprocess);
+  if (!prepared) progress(job.jobId, 0.04, 'Preprocessing image');
+  const luminance = prepared ?? preprocessImage(job.imageData, job.preprocess);
   const { width, height } = job.imageData;
   const bounds = drawableBounds(job.canvas.widthMm, job.canvas.heightMm, job.canvas.marginMm);
   const drawWidth = bounds.maxX - bounds.minX;
   const drawHeight = bounds.maxY - bounds.minY;
   const placement = calculateImagePlacement(width, height, bounds, job.rasterPlacement);
+  if (isColourVariant(job.algorithmId)) {
+    return generateColourRaster({
+      algorithmId: job.algorithmId, image: job.imageData, luminance, bounds, placement,
+      passes: job.passes, pens: job.pens, settings: job.settings, threshold: job.preprocess.threshold,
+      draw: (style, tones) => rasterGeometry({ ...job, algorithmId: style }, tones),
+      progress: (value, message) => progress(job.jobId, value, message),
+    });
+  }
   const drawingPassIds = job.passes.filter(pass => !pass.id.startsWith('scribble-colour-pass-')).map(pass => pass.id);
   const primary = drawingPassIds[0] ?? job.passIds[0] ?? 'pass-1';
   const secondary = drawingPassIds[1] ?? primary;
@@ -181,7 +189,9 @@ function rasterGeometry(job: Job): PlotGeometry {
   // Keep the dot-based modes continuous. A hard `sample < threshold` cutoff is
   // suitable for hatching, but leaves stipples/dither almost empty after a bright
   // gamma adjustment. Raising the threshold now increases the tonal density.
-  const toneAt = (x: number, y: number) => clamp((255 - sample(x, y)) / Math.max(10, 255 - job.preprocess.threshold));
+  const toneAt = (x: number, y: number) => prepared
+    ? clamp(1 - sample(x, y) / 255) ** (2 ** ((128 - job.preprocess.threshold) / 128))
+    : clamp((255 - sample(x, y)) / Math.max(10, 255 - job.preprocess.threshold));
   const hatch = (angleDegrees: number, spacing: number, cutoff: number, passId = primary, channel = 'primary') => {
     const angle = angleDegrees * Math.PI / 180;
     const direction = { x: Math.cos(angle), y: Math.sin(angle) };
@@ -192,10 +202,13 @@ function rasterGeometry(job: Job): PlotGeometry {
     let row = 0;
     for (let offset = -extent; offset <= extent; offset += Math.max(0.25, spacing)) {
       let current: Point[] = [];
-      for (let distance = -extent; distance <= extent; distance += 0.8) {
+      for (let distance = -extent; distance <= extent; distance += prepared ? 0.3 : 0.8) {
         const point = { x: cx + normal.x * offset + direction.x * distance, y: cy + normal.y * offset + direction.y * distance };
         const inside = point.x >= bounds.minX && point.x <= bounds.maxX && point.y >= bounds.minY && point.y <= bounds.maxY;
-        if (inside && sample(point.x, point.y) < cutoff) current.push(point);
+        if (inside && sample(point.x, point.y) < cutoff) {
+          if (prepared && current.length === 2) current[1] = point;
+          else current.push(point);
+        }
         else if (current.length) { addPath(current, passId, channel); current = []; }
       }
       addPath(current, passId, channel);
@@ -436,29 +449,6 @@ function rasterGeometry(job: Job): PlotGeometry {
   return { generator: job.algorithmId, paths, generatedAt: new Date().toISOString() };
 }
 
-function clipLine(start: Point, end: Point, bounds: Bounds): [Point, Point] | undefined {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const p = [-dx, dx, -dy, dy];
-  const q = [start.x - bounds.minX, bounds.maxX - start.x, start.y - bounds.minY, bounds.maxY - start.y];
-  let from = 0;
-  let to = 1;
-  for (let index = 0; index < 4; index += 1) {
-    const direction = p[index]!;
-    const distance = q[index]!;
-    if (direction === 0 && distance < 0) return undefined;
-    if (direction === 0) continue;
-    const ratio = distance / direction;
-    if (direction < 0) from = Math.max(from, ratio);
-    else to = Math.min(to, ratio);
-    if (from > to) return undefined;
-  }
-  return [
-    { x: start.x + from * dx, y: start.y + from * dy },
-    { x: start.x + to * dx, y: start.y + to * dy },
-  ];
-}
-
 function turtleGeometry(job: Job): PlotGeometry {
   const bounds = drawableBounds(job.canvas.widthMm, job.canvas.heightMm, job.canvas.marginMm);
   const placement = job.turtlePlacement;
@@ -473,16 +463,13 @@ function turtleGeometry(job: Job): PlotGeometry {
   const cy = (bounds.minY + bounds.maxY) / 2 + placement.offsetYmm;
   const primary: TurtlePassDrawing = {
     source: 'script', script: String(job.settings.script ?? ''), ignoreFirstDraw: job.settings.ignoreFirstDraw === true,
-    scalePercent: 100, offsetXmm: 0, offsetYmm: 0,
+    scalePercent: 100, rotationDegrees: placement.mainRotationDegrees ?? 0, offsetXmm: 0, offsetYmm: 0,
   };
   const output = (passId: string, index: number, drawing: TurtlePassDrawing) => {
     const paths: PlotPath[] = [];
     const prefix = index ? 'turtle-pass-' + index : 'turtle';
-    const factor = Math.max(0.01, drawing.scalePercent / 100);
-    const project = (x: number, y: number) => ({
-      x: cx + x * sx * factor + drawing.offsetXmm,
-      y: cy + y * sy * factor + drawing.offsetYmm,
-    });
+    const transform = passTransform(cx, cy, drawing);
+    const project = (x: number, y: number) => transform(x * sx, y * sy);
     let current: Point[] = [];
     let skip = drawing.source === 'copy' ? primary.ignoreFirstDraw : drawing.ignoreFirstDraw;
     const flush = () => {

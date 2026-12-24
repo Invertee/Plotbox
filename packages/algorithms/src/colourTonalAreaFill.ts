@@ -6,6 +6,7 @@ import { generateTonalAreaFill } from './tonalAreaFill';
 type ImagePixels = { width: number; height: number; data: Uint8ClampedArray };
 
 export type ColourTonalAreaFillOptions = {
+  separated?: ReturnType<typeof separateColours>;
   bounds: Bounds;
   placement: ImagePlacement;
   settings: Record<string, number | string | boolean>;
@@ -26,7 +27,7 @@ export function generateColourTonalAreaFill(
 ): PlotGeometry {
   if (luminance.length < image.width * image.height) throw new Error('Invalid luminance image for colour tonal fill.');
   options.onProgress?.(0.04, 'Separating colours and connected regions');
-  const separated = separateColours(image, {
+  const separated = options.separated ?? separateColours(image, {
     colourCount: options.settings.colourCount ?? 6,
     minRegionPixels: options.settings.minRegionPixels ?? 12,
     skipPaper: options.settings.skipPaper ?? true,

@@ -9,6 +9,7 @@ type Options = {
   height: number;
   nib: number;
   passId: string;
+  palette?: { inks: { passId: string; nib: number }[]; at: (x: number, y: number) => number };
   settings: Record<string, number | string | boolean>;
   threshold: number;
   progress?: (fraction: number, stage: string) => void;
@@ -96,6 +97,7 @@ export function tonalStipple({
   height,
   nib,
   passId,
+  palette,
   settings,
   threshold,
   progress,
@@ -111,7 +113,8 @@ export function tonalStipple({
   const power = read('tonePower', 1, 0.35, 3) * 2 ** ((128 - threshold) / 128);
   const strength = read('inkCoverage', 100, 5, 150) / 100;
   const detail = read('edgeWeight', 42, 0, 100) / 100;
-  const maxDot = Math.max(nib, Math.min(read('shadowDot', 0.8, 0.1, 2), nib * 4));
+  const diameter = read('shadowDot', 0.8, 0.1, 2);
+  const maxDot = Math.max(nib, Math.min(diameter, nib * 4));
   const jitter = read('jitter', 56, 0, 100) * 0.0037;
   const limit = read('dotLimit', 55000, 1000, 100000);
   let state = read('seed', 482923, 1, 999999);
@@ -148,6 +151,7 @@ export function tonalStipple({
   // Measure the expected area of ink before allocating a single dot. Limit
   // the entire image proportionally so the last rows are never starved.
   const sites = new Float32Array(rows * cols * 4);
+  const colours = palette ? new Uint8Array(rows * cols) : undefined;
   let used = 0,
     total = 0,
     points = 0;
@@ -168,21 +172,32 @@ export function tonalStipple({
       if (!mass) continue;
       const peak = Math.max(a, b, c, d, centre);
       const tone = clamp(mass / 6 + detail * (peak - mass / 6)) ** power;
-      const size = Math.min(w - 0.02, h - 0.02, nib + (maxDot - nib) * tone ** 0.64);
+      const px = x + (dx * 0.25 * (b + d - a - c)) / mass;
+      const py = y + (dy * 0.25 * (c + d - a - b)) / mass;
+      const colour = palette?.at(px, py) ?? 0;
+      if (colour < 0) continue;
+      const tip = palette?.inks[colour]?.nib ?? nib;
+      const max = Math.max(tip, Math.min(diameter, tip * 4));
+      const size = Math.min(w - 0.02, h - 0.02, tip + (max - tip) * tone ** 0.64);
       const pad = size / 2 + 0.01;
       const chance = clamp((strength * tone * dx * dy) / (Math.PI * size * size * 0.25));
-      sites[used++] = clamp(x + (dx * 0.25 * (b + d - a - c)) / mass, left + pad, right - pad);
-      sites[used++] = clamp(y + (dy * 0.25 * (c + d - a - b)) / mass, top + pad, bottom - pad);
+      const sx = clamp(px, left + pad, right - pad), sy = clamp(py, top + pad, bottom - pad);
+      if (colours && palette) {
+        if (palette.at(sx, sy) !== colour) continue;
+        colours[used / 4] = colour;
+      }
+      sites[used++] = sx;
+      sites[used++] = sy;
       sites[used++] = size;
       sites[used++] = chance;
       total += chance;
       points +=
         chance *
-        (size < nib + 0.032
+        (size < tip + 0.032
           ? 2
           : 2 +
-            Math.max(8, Math.min(20, Math.ceil((Math.PI * (size - nib)) / 0.16))) *
-              (1 + Math.max(0, (size - nib) / (2 * nib) - 0.4)));
+            Math.max(8, Math.min(20, Math.ceil((Math.PI * (size - tip)) / 0.16))) *
+              (1 + Math.max(0, (size - tip) / (2 * tip) - 0.4)));
     }
   }
   const scale = Math.min(1, limit / Math.max(1, total), 1100000 / Math.max(1, points));
@@ -194,11 +209,12 @@ export function tonalStipple({
     residual += sites[i + 3]! * scale;
     if (residual < 0.23 + 0.54 * random()) continue;
     residual -= 1;
-    const points = dot(sites[i]!, sites[i + 1]!, sites[i + 2]!, nib, random() * Math.PI * 2);
+    const ink = palette && colours ? palette.inks[colours[i / 4]!] : undefined;
+    const points = dot(sites[i]!, sites[i + 1]!, sites[i + 2]!, ink?.nib ?? nib, random() * Math.PI * 2);
     paths.push({
       id: 'stipple-' + paths.length,
       points,
-      passId,
+      passId: ink?.passId ?? passId,
       layerId: 'layer-1',
       channel: 'primary',
       preserveGaps: true,
