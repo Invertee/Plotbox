@@ -24,7 +24,8 @@ import { InsectPanel } from './InsectPanel';
 import { ensureGlyphscapePens, GlyphscapePanel, stampGlyph, type Stamp } from './GlyphscapePanel';
 import { FacePanel } from './FacePanel';
 import { facePens } from './facePens';
-import { COURTYARD_CITY, INK_TRACE, isColourVariant } from '@plotter/algorithms';
+import { COURTYARD_CITY, VICTORIAN_LONDON, ISOMETRIC_MAZE, INK_TRACE, isColourVariant } from '@plotter/algorithms';
+import { londonPens } from './londonPens';
 import { inkSvg } from '../inkSvg';
 import { turtleDrawings, type TurtlePassDrawing } from '@plotter/core';
 import { ColourSeparationPanel } from './ColourSeparationPanel';
@@ -166,6 +167,8 @@ async function imageDataFromUrl(url: string, maximum = 1000): Promise<ImageData>
   context.drawImage(image, 0, 0, canvas.width, canvas.height);
   return context.getImageData(0, 0, canvas.width, canvas.height);
 }
+
+const hiddenLondonControls = new Set(['towers', 'towerDensity', 'towerHeight', 'monuments', 'monumentStyle', 'monumentDensity', 'shading']);
 
 export function Editor({ projectId, onBack }: { projectId: string; onBack: () => void }) {
   const { project, dirty, setProject, updateState, updateName, setGeometry, markSaved } = useEditorStore();
@@ -350,6 +353,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     : project.mode === 'raster' ? algorithm.group === 'raster' : algorithm.group !== 'raster');
   const definition = ALGORITHMS.find((item) => item.id === state.algorithmId);
   const colourVariant = isColourVariant(state.algorithmId);
+  const victorian = state.algorithmId === ISOMETRIC_MAZE.id && state.algorithmSettings.blockStyle === 'victorian';
   const automaticColours = colourVariant || state.algorithmId === 'raster.colour-separation' || state.algorithmId === 'raster.colour-tonal-area-fill';
   const paletteKeys = ['colourCount', 'minRegionPixels', 'skipPaper', 'paperCutoff', 'cleanEdges'];
   const updateAlgorithm = (nextId: string) => {
@@ -359,6 +363,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       for (const key of paletteKeys) algorithmSettings[key] = state.algorithmSettings[key] ?? algorithmSettings[key]!;
     }
     const base = state.algorithmId === FACE_GENERATOR.id ? facePens(state, {})
+      : victorian ? londonPens(state, {})
       : colourVariant !== nextVariant ? resetColours() : state;
     const tools = nextId === 'raster.continuous-scribble' ? { passes: base.passes, pens: base.pens } : ensureScribbleColourPasses([], base.passes, base.pens);
     updateState({
@@ -369,6 +374,10 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   };
   const resetColours = () => ({ colourSeparation: { colours: {}, regions: {} }, passes: state.passes.filter(p => !p.id.startsWith('colour-pass-')), pens: state.pens.filter(p => !p.id.startsWith('colour-pen-')) });
   const changeAlgorithmSettings = (algorithmSettings: ProjectState['algorithmSettings']) => {
+    if (state.algorithmId === ISOMETRIC_MAZE.id && (victorian || algorithmSettings.blockStyle === 'victorian')) {
+      updateState({ algorithmSettings, ...londonPens(state, algorithmSettings) });
+      return;
+    }
     if (state.algorithmId === FACE_GENERATOR.id) {
       updateState({ algorithmSettings, ...facePens(state, algorithmSettings) });
       return;
@@ -487,19 +496,24 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         </>}
         {state.algorithmId === 'generative.text' && <p className="panel-copy">Text wraps at the safe margins and scales down to fit the page when needed. Unsupported characters plot as question marks.</p>}
         {state.algorithmId === 'generative.isometric-maze' && <>
-          <p className="panel-copy">{state.algorithmSettings.fillPage
+          <p className="panel-copy">{victorian
+            ? 'Follow the streets between the terraces. The railway crosses above the roads. For a clear route, choose Plan view and switch off the railway.'
+            : state.algorithmSettings.fillPage
             ? 'Buildings continue beyond the safe margins. Use Page zoom to frame the scene. Turn off Fill page to see the full route from S to E.'
             : 'Follow the rooftops from S to E. Change block style or viewpoint to redraw the same route. The courtyard diverts passages around an open square.'}</p>
           <div className="field-row compact">
             <button className="button quiet" onClick={() => applyMazePreset(COURTYARD_CITY)}>Courtyard city</button>
             <button className="button quiet" onClick={() => applyMazePreset()}>Classic maze</button>
           </div>
+          <button className="button quiet full" onClick={() => applyMazePreset(VICTORIAN_LONDON)}>Victorian London</button>
           <button className="button quiet full" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, seed: Math.floor(Math.random() * 999999) + 1 })}><RefreshCw size={15} /> New maze seed</button>
           <div className="field-row compact">
             <button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, rotation: 45, elevation: 35 })}>Isometric view</button>
             <button className="button quiet" onClick={() => changeAlgorithmSettings({ ...state.algorithmSettings, rotation: 0, elevation: 90 })}>Plan view</button>
           </div>
-          <p className="panel-copy">Pen 1 draws the blocks, pen 2 the landmarks and pen 3 the solution. Fewer pens share these roles. Use plan view to see paths hidden by taller buildings.</p>
+          <p className="panel-copy">{victorian
+            ? 'Pen 1 draws the town. Choose Building colours to add brick and gaslight passes. Adjust the inks in Pens & passes.'
+            : 'Pen 1 draws the blocks, pen 2 the landmarks and pen 3 the solution. Fewer pens share these roles. Use plan view to see paths hidden by taller buildings.'}</p>
         </>}
         {state.algorithmId === 'raster.continuous-scribble' && <p className="panel-copy">One flowing line forms irregular, overlapping loops across the image, including highlights. Optional under-colour passes use solid colour-separated fills and are plotted before the main scribble; set their thicker pen widths and calibration under Pens &amp; passes. Lower Fine detail size preserves smaller features. Skip white / pale areas lifts the scribble pen across gaps.</p>}
         {state.algorithmId === 'raster.straight-lines' && <p className="panel-copy">Short straight strokes build tone in layers. Dark areas receive more lines, and strokes follow nearby edges to keep features defined. The optional definition pass adds lines in shadows and detailed areas; give it a different pen colour under Pens &amp; passes.</p>}
@@ -518,7 +532,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {state.algorithmId === GLYPHSCAPE.id ? <GlyphscapePanel state={state} change={changeAlgorithmSettings} updateState={updateState} stamp={stamp} setStamp={setStamp} /> :
           state.algorithmId === FACE_GENERATOR.id ? <FacePanel state={state} onChange={changeAlgorithmSettings} face={selectedFace} onDone={() => setFaceId(undefined)} /> :
           state.algorithmId === 'generative.turtle' ? null :
-          definition?.controls.filter(control => (state.algorithmId !== 'raster.linear-blocks' || !LINEAR_LAYOUT_KEYS.has(control.key)) && (!control.key.startsWith('underlay') || Boolean(state.algorithmSettings.colourUnderlay)) && (!control.visibleWhen || (state.algorithmSettings[control.visibleWhen.key] ?? definition.controls.find(item => item.key === control.visibleWhen?.key)?.default) === control.visibleWhen.value)).map((control) => control.type === 'textarea' ? <label key={control.key}>{control.label}<textarea rows={control.rows ?? 10} maxLength={control.maxLength} spellCheck={control.spellCheck ?? false} value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })} /></label> : control.type === 'boolean' ? <label className="check-field" key={control.key}><input type="checkbox" checked={Boolean(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.checked })} /> {control.label}</label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}{control.optionGroups?.map((group) => <optgroup key={group.label} label={group.label}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label> : <RangeField key={control.key} label={control.label} unit={control.unit} value={Number(state.algorithmSettings[control.key] ?? control.default)} min={control.min ?? 0} max={control.max ?? 100} step={control.step} numberOnly={control.type === 'number'} onChange={(value) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: value })} />)}
+          definition?.controls.filter(control => (!victorian || !hiddenLondonControls.has(control.key)) && (state.algorithmId !== 'raster.linear-blocks' || !LINEAR_LAYOUT_KEYS.has(control.key)) && (!control.key.startsWith('underlay') || Boolean(state.algorithmSettings.colourUnderlay)) && (!control.visibleWhen || (state.algorithmSettings[control.visibleWhen.key] ?? definition.controls.find(item => item.key === control.visibleWhen?.key)?.default) === control.visibleWhen.value)).map((control) => control.type === 'textarea' ? <label key={control.key}>{control.label}<textarea rows={control.rows ?? 10} maxLength={control.maxLength} spellCheck={control.spellCheck ?? false} value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })} /></label> : control.type === 'boolean' ? <label className="check-field" key={control.key}><input type="checkbox" checked={Boolean(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.checked })} /> {control.label}</label> : control.type === 'select' ? <label key={control.key}>{control.label}<select value={String(state.algorithmSettings[control.key] ?? control.default)} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: event.target.value })}>{control.options?.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}{control.optionGroups?.map((group) => <optgroup key={group.label} label={group.label}>{group.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</optgroup>)}</select></label> : <RangeField key={control.key} label={control.label} unit={control.unit} value={Number(state.algorithmSettings[control.key] ?? control.default)} min={control.min ?? 0} max={control.max ?? 100} step={control.step} numberOnly={control.type === 'number'} onChange={(value) => changeAlgorithmSettings({ ...state.algorithmSettings, [control.key]: value })} />)}
         {state.algorithmId === 'raster.straight-lines' && state.algorithmSettings.secondPass === true && <label>Definition pen pass<select value={definitionPassId} disabled={!definitionPasses.length} onChange={(event) => changeAlgorithmSettings({ ...state.algorithmSettings, definitionPassId: event.target.value })}>{definitionPasses.map(pass => <option value={pass.id} key={pass.id}>{pass.name}</option>)}</select>{!definitionPasses.length && <small>Add a second pass under Pens &amp; passes.</small>}</label>}
         {!selectedFace && <button className="button quiet full" onClick={() => { setStamp(undefined); changeAlgorithmSettings(algorithmDefaults(state.algorithmId)); }}><RefreshCw size={15} /> Reset {project.mode === 'raster' ? 'vectorisation' : 'generator'} settings</button>}
       </Panel>}

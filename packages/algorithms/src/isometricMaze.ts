@@ -4,12 +4,20 @@ import type { AlgorithmDefinition } from './index';
 import { mixMazeVertex, visibleMazeStrokes, type MazeStroke, type MazeVertex } from './mazeProjection';
 import { drawMazeBlocks } from './mazeBlocks';
 import { stitchPaths } from './stitchPaths';
+import { drawVictorianLondon } from './victorianLondon';
 
 type Settings = Record<string, number | string | boolean>;
 export const COURTYARD_CITY = {
   blockStyle: 'arcade', columns: 18, rows: 18, blockWidth: 80, courtyard: 30, levels: 4, loops: 5,
   towerDensity: 5, monuments: true, monumentStyle: 'belfry', monumentDensity: 25, shading: true, elevation: 30,
 };
+
+export const VICTORIAN_LONDON = {
+  blockStyle: 'victorian', columns: 8, rows: 8, elevation: 42, rotation: 41,
+  branching: 45, loops: 10, showEndpoints: false, industry: 22, gasLamps: 70, night: 90,
+};
+
+const london = { key: 'blockStyle', value: 'victorian' };
 
 export const ISOMETRIC_MAZE: AlgorithmDefinition = {
   id: 'generative.isometric-maze', name: 'Isometric 3D maze', group: 'generative', worker: true,
@@ -22,6 +30,19 @@ export const ISOMETRIC_MAZE: AlgorithmDefinition = {
       { value: 'classic', label: 'Classic terraces' }, { value: 'arcade', label: 'Arched galleries' },
       { value: 'citadel', label: 'Citadel walls' }, { value: 'slabs', label: 'Stacked slabs' },
       { value: 'mixed', label: 'Mixed districts' },
+      { value: 'victorian', label: 'Victorian London' },
+    ] },
+    { key: 'buildingInks', label: 'Building colours', type: 'select', default: 'mono', visibleWhen: london, options: [
+      { value: 'mono', label: 'Monochrome' }, { value: 'brick', label: 'Brick accents' },
+      { value: 'both', label: 'Brick and lamplight' },
+    ] },
+    { key: 'industry', label: 'Factories', type: 'range', min: 0, max: 75, step: 1, unit: '%', default: 22, visibleWhen: london },
+    { key: 'gasLamps', label: 'Street lamps', type: 'range', min: 0, max: 100, step: 5, unit: '%', default: 70, visibleWhen: london },
+    { key: 'night', label: 'Night shadows', type: 'range', min: 0, max: 100, step: 5, unit: '%', default: 80, visibleWhen: london },
+    { key: 'walkers', label: 'Night walkers', type: 'boolean', default: true, visibleWhen: london },
+    { key: 'railway', label: 'Railway', type: 'select', default: 'station', visibleWhen: london, options: [
+      { value: 'station', label: 'Viaduct and passenger train' }, { value: 'arches', label: 'Viaduct only' },
+      { value: 'none', label: 'No railway' },
     ] },
     { key: 'columns', label: 'Columns', type: 'range', min: 4, max: 24, step: 1, default: 10 },
     { key: 'rows', label: 'Rows', type: 'range', min: 4, max: 24, step: 1, default: 10 },
@@ -178,12 +199,14 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
   const padding = fill ? Math.ceil(1.5 * Math.max(number(settings, 'columns'), number(settings, 'rows'))) + 8 : 0;
   const layout = mazeLayout(settings, padding), heightScale = number(settings, 'heightScale');
   const style = settings.blockStyle;
-  const classic = style !== 'arcade' && style !== 'citadel' && style !== 'slabs' && style !== 'mixed';
+  const victorian = style === 'victorian';
+  const modular = style === 'arcade' || style === 'citadel' || style === 'slabs' || style === 'mixed' ? style : undefined;
+  const classic = !victorian && !modular;
   const width = number(settings, 'blockWidth') / 100;
-  const HALF = (classic ? 0.57 : 0.49) * width, BRIDGE_HALF = 0.24 * width;
+  const HALF = victorian ? PITCH / 2 - 0.1 : (classic ? 0.57 : 0.49) * width, BRIDGE_HALF = 0.24 * width;
   const faces: MazeVertex[][] = [], strokes: MazeStroke[] = [], edges = new Set<string>();
   const line = (a: MazeVertex, b: MazeVertex, channel = 'architecture') => {
-    const key = [a, b].map(p => `${p.x.toFixed(6)},${p.y.toFixed(6)},${p.z.toFixed(6)}`).sort().join('|') + channel;
+    const key = [a, b].map(p => `${p.x.toFixed(6)},${p.y.toFixed(6)},${p.z.toFixed(6)}`).sort().join('|') + (victorian ? '' : channel);
     if (edges.has(key)) return;
     edges.add(key); strokes.push({ a, b, channel });
   };
@@ -202,13 +225,13 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
     }
   };
   const roof = (level: number) => classic ? 0.48 + level * 0.32 * heightScale : 0.88 + level * 0.26 * heightScale;
-  const centre = (cell: MazeCell) => point(cell.column * PITCH, cell.row * PITCH, roof(cell.level));
+  const centre = (cell: MazeCell) => point(cell.column * PITCH, cell.row * PITCH, victorian ? 0.005 : roof(cell.level));
   const yaw = number(settings, 'rotation') * Math.PI / 180, tilt = number(settings, 'elevation') * Math.PI / 180;
   const project = (p: MazeVertex): MazeVertex => {
     const u = p.x * Math.cos(yaw) - p.y * Math.sin(yaw), v = p.x * Math.sin(yaw) + p.y * Math.cos(yaw);
     return point(u, v * Math.sin(tilt) - p.z * Math.cos(tilt), v * Math.cos(tilt) + p.z * Math.sin(tilt));
   };
-  const focus = point((layout.columns - 1) * PITCH / 2, (layout.rows - 1) * PITCH / 2, roof(number(settings, 'levels') / 2));
+  const focus = point((layout.columns - 1) * PITCH / 2, (layout.rows - 1) * PITCH / 2, victorian ? 0.6 : roof(number(settings, 'levels') / 2));
   const target = project(focus);
   let fillScale = 0;
   let cells = layout.cells;
@@ -223,22 +246,31 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
     fillScale = Math.max(minScale, density * number(settings, 'fillZoom') / 100);
     // Cull whole cells before constructing facades. Include the full reach
     // of connecting stairs and elevated roofs that can obscure the crop.
-    const reach = PITCH * Math.SQRT2;
+    const reach = PITCH * Math.SQRT2 * (victorian ? 1.5 : 1);
     const halfX = availableX / (2 * fillScale) + reach;
     const halfY = availableY / (2 * fillScale) + reach * Math.sin(tilt);
     cells = cells.filter(cell => {
       const ground = project(point(cell.column * PITCH, cell.row * PITCH, 0));
       if (Math.abs(ground.x - target.x) > halfX || ground.y < target.y - halfY) return false;
-      const top = Math.max(roof(cell.level) + (cell.monument ? 1.8 * heightScale : 0.3),
+      const top = victorian ? 4 * Math.max(heightScale, 1) : Math.max(roof(cell.level) + (cell.monument ? 1.8 * heightScale : 0.3),
         ...cell.neighbours.map(id => roof(layout.cells[id]!.level)));
       return ground.y - top * Math.cos(tilt) <= target.y + halfY;
     });
   }
   const shading = enabled(settings, 'shading');
   const routes = new Map<string, MazeVertex[]>();
-  if (!classic) drawMazeBlocks(layout, style, { half: HALF, heightScale, shading, centre, line, face, box, routes }, cells);
-  if (!fill) box(-HALF - 0.1, -HALF - 0.1, (layout.columns - 1) * PITCH + HALF + 0.1, (layout.rows - 1) * PITCH + HALF + 0.1, -0.2, 0, 'architecture', shading);
-  for (const cell of cells) {
+  if (style === 'victorian') {
+    drawVictorianLondon(layout, cells, {
+      pitch: PITCH, seed: number(settings, 'seed'), yaw, tilt, heightScale, width, centre, line, face, routes,
+      industry: number(settings, 'industry') / 100, lamps: number(settings, 'gasLamps') / 100,
+      night: number(settings, 'night') / 100, railway: String(settings.railway ?? 'station'), walkers: enabled(settings, 'walkers'),
+      showSolution: enabled(settings, 'showSolution'), showEndpoints: enabled(settings, 'showEndpoints'),
+      scale: fill ? fillScale : Math.min(availableX / ((layout.columns + layout.rows) * PITCH * 0.71),
+        availableY / ((layout.columns + layout.rows) * PITCH * 0.71 * Math.sin(tilt) + 2)),
+    });
+  } else if (modular) drawMazeBlocks(layout, modular, { half: HALF, heightScale, shading, centre, line, face, box, routes }, cells);
+  if (!fill) box(-HALF - 0.1, -HALF - 0.1, (layout.columns - 1) * PITCH + HALF + 0.1, (layout.rows - 1) * PITCH + HALF + 0.1, -0.2, 0, 'architecture', shading && !victorian);
+  for (const cell of victorian ? [] : cells) {
     const { x, y, z } = centre(cell);
     if (classic) box(x - HALF, y - HALF, x + HALF, y + HALF, 0, z, 'architecture', shading);
     if (classic && cell.tower && !cell.monument) {
@@ -302,6 +334,7 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
     }
     route.push(to, b); routes.set(`${cell.id},${next}`, route);
   }
+  const markerRadius = victorian ? Math.min(0.36, 0.32 / width) : 0.36;
   if (enabled(settings, 'showEndpoints')) {
     // Single-stroke S and E sit on their terraces, with a surrounding ring.
     for (const id of [layout.start, layout.exit]) {
@@ -313,12 +346,13 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       if (id === layout.exit) line(at([-0.12, 0]), at([0.1, 0]), 'endpoints');
       for (let i = 0; i < 32; i++) {
         const angle = i * Math.PI / 16, next = (i + 1) * Math.PI / 16;
-        line(at([Math.cos(angle) * 0.36, Math.sin(angle) * 0.36]), at([Math.cos(next) * 0.36, Math.sin(next) * 0.36]), 'endpoints');
+        line(at([Math.cos(angle) * markerRadius, Math.sin(angle) * markerRadius]), at([Math.cos(next) * markerRadius, Math.sin(next) * markerRadius]), 'endpoints');
       }
     }
   }
   const solution: MazeStroke[] = [];
   if (enabled(settings, 'showSolution')) {
+    const clearance = victorian ? (enabled(settings, 'showEndpoints') ? (markerRadius + 0.04) / PITCH : 0) : 0.75;
     for (let i = 1; i < layout.solution.length; i++) {
       const a = layout.solution[i - 1]!, b = layout.solution[i]!;
       const route = routes.get(`${Math.min(a, b)},${Math.max(a, b)}`);
@@ -326,8 +360,8 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       for (let j = 1; j < route.length; j++) {
         let p = route[j - 1]!, q = route[j]!;
         // Leave the endpoint labels clear.
-        if (j === 1 && (Math.min(a, b) === layout.start || Math.min(a, b) === layout.exit)) p = mixMazeVertex(p, q, 0.75);
-        if (j === route.length - 1 && (Math.max(a, b) === layout.start || Math.max(a, b) === layout.exit)) q = mixMazeVertex(p, q, 0.25);
+        if (j === 1 && (Math.min(a, b) === layout.start || Math.min(a, b) === layout.exit)) p = mixMazeVertex(p, q, clearance);
+        if (j === route.length - 1 && (Math.max(a, b) === layout.start || Math.max(a, b) === layout.exit)) q = mixMazeVertex(p, q, 1 - clearance);
         solution.push({ a: { ...p, z: p.z + 0.003 }, b: { ...q, z: q.z + 0.003 }, channel: 'solution' });
       }
     }
@@ -357,6 +391,16 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
   if (!Number.isFinite(scale) || scale <= 0) return { generator: ISOMETRIC_MAZE.id, generatedAt: new Date().toISOString(), paths: [] };
   const page = (p: MazeVertex) => ({ x: p.x * scale + ox, y: p.y * scale + oy });
   const primary = passIds[0] ?? 'pass-1', accent = passIds[1] ?? primary, routePass = passIds[2] ?? accent;
+  const brick = passIds.includes('london-brick') ? 'london-brick' : accent;
+  const light = passIds.includes('london-lamp') ? 'london-lamp' : passIds[2] ?? primary;
+  const ink = (channel: string) => {
+    if (victorian) {
+      if (channel === 'brick' && (settings.buildingInks === 'brick' || settings.buildingInks === 'both')) return brick;
+      if (channel === 'lamplight' && settings.buildingInks === 'both') return light;
+      return primary;
+    }
+    return channel === 'solution' ? routePass : channel === 'monuments' || channel === 'endpoints' ? accent : primary;
+  };
   const paths: PlotPath[] = [];
   for (const stroke of visibleMazeStrokes(projectedFaces, projectedStrokes)) {
     const a = page(stroke.a), b = page(stroke.b), length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -377,7 +421,7 @@ export function generateIsometricMaze(canvas: CanvasSettings, settings: Settings
       }
       paths.push({
         id: `maze-${paths.length}`, layerId: 'layer-1', channel: stroke.channel,
-        passId: stroke.channel === 'solution' ? routePass : stroke.channel === 'monuments' || stroke.channel === 'endpoints' ? accent : primary,
+        passId: ink(stroke.channel),
         preserveGaps: true, points: [points[0], points[1]],
       });
     };

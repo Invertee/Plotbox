@@ -20,7 +20,7 @@ import { LINEAR_BLOCKS } from './linearBlocks';
 export { LINEAR_BLOCKS, generateLinearBlocks, linearBlockSections } from './linearBlocks';
 export { buildLinearMosaic, buildLinearShapes, hitLinearMosaicTile, linearMosaicTileStyle, linearMosaicOverrides, linearMosaicAutomaticPassId } from './linearMosaic';
 export type { LinearMosaicStyle, LinearMosaicTile, LinearMosaicOverride } from './linearMosaic';
-export { ISOMETRIC_MAZE, COURTYARD_CITY, generateIsometricMaze, buildIsometricMaze } from './isometricMaze';
+export { ISOMETRIC_MAZE, COURTYARD_CITY, VICTORIAN_LONDON, generateIsometricMaze, buildIsometricMaze } from './isometricMaze';
 export type { MazeCell, IsometricMazeLayout } from './isometricMaze';
 import type { CanvasSettings, PlotGeometry, PlotLayer, PlotPath, Point, SourcePath } from '@plotter/core';
 export { formatMapCoordinates, generateMapAnnotations, generateMapTitle, mapAnnotationBackgrounds, mapTitleBackground, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, MAP_ANNOTATION_FONT_OPTIONS, MAP_MARKER_OPTIONS } from './mapAnnotations';

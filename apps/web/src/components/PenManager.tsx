@@ -5,6 +5,7 @@ import { GLYPHSCAPE } from '@plotter/algorithms';
 import { applyFeeds, cloneTool, mergePens, separatePen, type Feeds } from '../penManagement';
 import { PenSettings } from './PenSettings';
 import { isFacePass } from './facePens';
+import { isLondonPass } from './londonPens';
 import './PenManager.css';
 
 interface Props {
@@ -21,7 +22,7 @@ interface Props {
 
 const count = (n: number, noun = 'pen') => n + ' ' + noun + (n === 1 ? '' : noun === 'pass' ? 'es' : 's');
 const protectedPass = (id: string) =>
-  isFacePass(id) || id.startsWith('colour-pass-') || id.startsWith('scribble-colour-pass-');
+  isFacePass(id) || isLondonPass(id) || id.startsWith('colour-pass-') || id.startsWith('scribble-colour-pass-');
 
 export function PenSummary({ state, open }: { state: ProjectState; open: () => void }) {
   const ids = new Set(state.passes.map((p) => p.penId));
