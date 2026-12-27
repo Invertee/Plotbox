@@ -62,8 +62,13 @@ export function listProjects(): ProjectSummary[] {
   return (db.prepare(`SELECT ${summaryColumns} FROM projects ORDER BY updated_at DESC`).all() as ProjectRow[]).map(toSummary);
 }
 
-export function getProject(id: string): Project | undefined {
-  const row = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as ProjectRow | undefined;
+export function getProjectSummary(id: string): ProjectSummary | undefined {
+  const row = db.prepare(`SELECT ${summaryColumns} FROM projects WHERE id = ?`).get(id) as ProjectRow | undefined;
+  return row && toSummary(row);
+}
+
+export function getProject(id: string, mode?: ProjectMode): Project | undefined {
+  const row = db.prepare('SELECT * FROM projects WHERE id = ? AND (? IS NULL OR mode = ?)').get(id, mode ?? null, mode ?? null) as ProjectRow | undefined;
   return row ? { ...toSummary(row), state: JSON.parse(row.state_json) as ProjectState } : undefined;
 }
 
@@ -75,13 +80,14 @@ export function createProject(input: { id: string; name: string; mode: ProjectMo
   return getProject(input.id)!;
 }
 
-export function updateProject(id: string, input: { name?: string; state: ProjectState }): Project | undefined {
-  const row = db.prepare(`SELECT ${summaryColumns} FROM projects WHERE id = ?`).get(id) as ProjectRow | undefined;
-  const existing = row ? toSummary(row) : undefined;
+export function updateProject(id: string, input: { name?: string; state: ProjectState; expectedVersion?: string }): Project | undefined | null {
+  const existing = getProjectSummary(id);
   if (!existing) return undefined;
-  const now = new Date().toISOString();
-  db.prepare(`UPDATE projects SET name = ?, width_mm = ?, height_mm = ?, state_json = ?, updated_at = ? WHERE id = ?`)
-    .run(input.name ?? existing.name, input.state.canvas.widthMm, input.state.canvas.heightMm, JSON.stringify(input.state), now, id);
+  // Even two writes in the same millisecond must have different revisions.
+  const now = new Date(Math.max(Date.now(), Date.parse(existing.updatedAt) + 1)).toISOString();
+  const result = db.prepare(`UPDATE projects SET name = ?, width_mm = ?, height_mm = ?, state_json = ?, updated_at = ? WHERE id = ? AND updated_at = ?`)
+    .run(input.name ?? existing.name, input.state.canvas.widthMm, input.state.canvas.heightMm, JSON.stringify(input.state), now, id, input.expectedVersion ?? existing.updatedAt);
+  if (!result.changes) return null;
   return { ...existing, name: input.name ?? existing.name, widthMm: input.state.canvas.widthMm, heightMm: input.state.canvas.heightMm, updatedAt: now, state: input.state };
 }
 

@@ -1,4 +1,6 @@
-export type ProjectMode = 'generative' | 'raster' | 'svg' | 'map' | 'drawland' | 'topography' | 'isometric' | 'linocut' | 'engraving';
+export { fitsCanvas, removeMcpPass } from './mcp';
+
+export type ProjectMode = 'generative' | 'raster' | 'svg' | 'map' | 'drawland' | 'topography' | 'isometric' | 'linocut' | 'engraving' | 'mcp';
 export type Orientation = 'portrait' | 'landscape';
 export type PaperPreset = 'A5' | 'A4' | 'A3' | 'A2' | 'custom';
 export type PaperColour = 'white' | 'black' | 'grey' | 'blue' | 'navy';
@@ -550,7 +552,7 @@ export function paperDimensions(preset: PaperPreset, orientation: Orientation, c
   return orientation === 'portrait' ? [short, long] : [long, short];
 }
 
-const defaultPen = (id: string, name: string, color: string): PenProfile => ({
+export const defaultPen = (id: string, name: string, color: string): PenProfile => ({
   id,
   name,
   color,
@@ -580,14 +582,14 @@ export function createDefaultState(mode: ProjectMode, canvas: CanvasSettings): P
     pens.splice(0, pens.length, ...reliefLayers().map((layer, i) => defaultPen(`relief-pen-${i}`, layer.name, colours[i]!)));
     passes.splice(0, passes.length, ...reliefLayers().map((layer, i) => ({ id: layer.passId, name: layer.name, penId: pens[i]!.id, enabled: true })));
   }
-  const initialAlgorithm = mode === 'topography' ? 'topography.relief' : mode === 'isometric' ? 'isometric.city' : mode === 'engraving' ? 'raster.tonal-area-fill' : mode === 'raster' ? 'raster.hatch' : mode === 'svg' || mode === 'map' || mode === 'drawland' || mode === 'linocut' ? 'vector.layers' : 'generative.test-pattern';
+  const initialAlgorithm = mode === 'mcp' ? 'mcp' : mode === 'topography' ? 'topography.relief' : mode === 'isometric' ? 'isometric.city' : mode === 'engraving' ? 'raster.tonal-area-fill' : mode === 'raster' ? 'raster.hatch' : mode === 'svg' || mode === 'map' || mode === 'drawland' || mode === 'linocut' ? 'vector.layers' : 'generative.test-pattern';
   return {
     canvas,
     border: { ...DEFAULT_BORDER, passId: passes[0]!.id },
     pens,
     passes,
     layers: mode === 'topography' ? reliefLayers() : mode === 'isometric' ? isometricLayers() : [{ id: 'layer-1', name: 'Artwork', visible: true, algorithmId: mode === 'svg' || mode === 'map' || mode === 'drawland' || mode === 'linocut' ? 'vector.outline' : initialAlgorithm, passId: passes[0]!.id }],
-    geometry: { paths: [], generatedAt: new Date(0).toISOString(), generator: 'none' },
+    geometry: { paths: [], generatedAt: new Date(0).toISOString(), generator: mode === 'mcp' ? 'mcp' : 'none' },
     algorithmId: initialAlgorithm,
     algorithmSettings: {},
     ...(mode === 'isometric' ? { isometric: { ...DEFAULT_ISOMETRIC }, isometricGlyphs: [] } : {}),

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Eye, EyeOff, Gauge, Link2, Merge, Plus, Search, Trash2, X } from 'lucide-react';
-import { makeId, turtleDrawings, type PenProfile, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
+import { makeId, removeMcpPass, turtleDrawings, type PenProfile, type PlotPass, type PlotPath, type ProjectState } from '@plotter/core';
 import { GLYPHSCAPE } from '@plotter/algorithms';
 import { applyFeeds, cloneTool, mergePens, separatePen, type Feeds } from '../penManagement';
 import { PenSettings } from './PenSettings';
@@ -269,10 +269,11 @@ export function PenManager({
   const turtleBase =
     state.algorithmId === 'generative.turtle' && pass === state.passes[0] && Object.keys(drawings).length > 0;
   const removable =
+    !(state.algorithmId === 'mcp' && state.geometry.paths.some(path => path.passId === pass.id)) &&
     !linked && !turtleBase && !protectedPass(pass.id) && state.passes.some((p) => p !== pass && !protectedPass(p.id));
   const remove = () => {
     const passes = state.passes.filter((p) => p.id !== pass.id);
-    updateState({
+    updateState(state.algorithmId === 'mcp' ? removeMcpPass(state, pass.id) : {
       passes,
       pens: members.length === 1 ? state.pens.filter((p) => p.id !== pen.id) : state.pens,
       ...(drawings[pass.id]

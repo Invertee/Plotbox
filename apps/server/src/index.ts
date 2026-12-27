@@ -1,11 +1,12 @@
 import Fastify from 'fastify';
 import { registerPlotTools } from './plotTools.js';
+import { registerMcp } from './mcp.js';
 import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createDefaultState, paperDimensions, type CanvasSettings, type PaperColour, type ProjectMode } from '@plotter/core';
-import { createProject, deleteProject, getProject, listProjects, updateProject } from './database.js';
+import { createProject, deleteProject, getProject, getProjectSummary, listProjects, updateProject } from './database.js';
 import { importMap, mapDimensionsKm, searchPlaces, type MapDataSource } from './maps.js';
 
 function fluidNCBaseUrl(address: string): URL {
@@ -42,9 +43,11 @@ const app = Fastify({ logger: true, bodyLimit: 128 * 1024 * 1024 });
 await app.register(cors, { origin: true });
 
 registerPlotTools(app);
+registerMcp(app);
 app.get('/api/health', async () => ({ ok: true }));
 app.get('/api/projects', async () => listProjects());
-app.get<{ Params: { id: string } }>('/api/projects/:id', async (request, reply) => {
+app.get<{ Params: { id: string }; Querystring: { since?: string } }>('/api/projects/:id', async (request, reply) => {
+  if (request.query.since && getProjectSummary(request.params.id)?.updatedAt === request.query.since) return reply.code(204).send();
   const project = getProject(request.params.id);
   return project ?? reply.code(404).send({ error: 'Project not found' });
 });
@@ -52,7 +55,7 @@ app.get<{ Params: { id: string } }>('/api/projects/:id', async (request, reply) 
 app.post<{ Body: { name?: string; mode?: ProjectMode; canvas?: Partial<CanvasSettings> } }>('/api/projects', async (request, reply) => {
   const name = request.body?.name?.trim();
   const mode = request.body?.mode;
-  if (!name || !mode || !['generative', 'raster', 'svg', 'map', 'drawland', 'topography', 'isometric', 'linocut', 'engraving'].includes(mode)) return reply.code(400).send({ error: 'A name and valid mode are required' });
+  if (!name || !mode || !['generative', 'raster', 'svg', 'map', 'drawland', 'topography', 'isometric', 'linocut', 'engraving', 'mcp'].includes(mode)) return reply.code(400).send({ error: 'A name and valid mode are required' });
   const preset = request.body.canvas?.preset ?? 'A4';
   const orientation = request.body.canvas?.orientation ?? 'portrait';
   const custom: [number, number] = [request.body.canvas?.widthMm ?? 210, request.body.canvas?.heightMm ?? 297];
@@ -64,9 +67,10 @@ app.post<{ Body: { name?: string; mode?: ProjectMode; canvas?: Partial<CanvasSet
   return reply.code(201).send(createProject({ id, name, mode, state: createDefaultState(mode, canvas) }));
 });
 
-app.put<{ Params: { id: string }; Querystring: { summary?: string }; Body: { name?: string; state?: ReturnType<typeof createDefaultState> } }>('/api/projects/:id', async (request, reply) => {
+app.put<{ Params: { id: string }; Querystring: { summary?: string }; Body: { name?: string; state?: ReturnType<typeof createDefaultState>; expectedVersion?: string } }>('/api/projects/:id', async (request, reply) => {
   if (!request.body?.state) return reply.code(400).send({ error: 'Project state is required' });
-  const project = updateProject(request.params.id, { name: request.body.name, state: request.body.state });
+  const project = updateProject(request.params.id, { name: request.body.name, state: request.body.state, expectedVersion: request.body.expectedVersion });
+  if (project === null) return reply.code(409).send({ error: 'Project changed. Reload to see the latest edits.' });
   if (!project) return reply.code(404).send({ error: 'Project not found' });
   if (request.query.summary === 'true') {
     const { state, ...summary } = project;

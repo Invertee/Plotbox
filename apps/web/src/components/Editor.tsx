@@ -9,6 +9,8 @@ import type { GCodeDocument } from '@plotter/gcode';
 import { greetingCardLayout, handDrawnGeometry, applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
 import { RenderProgress } from './RenderProgress';
 import { api } from '../api';
+import { fitsCanvas, type CanvasSettings } from '@plotter/core';
+import { useMcpSync, type SaveState } from '../useMcpSync';
 import { glyphSvgToPaths } from '../vectorSources';
 import { useEditorStore } from '../store';
 import { geometryPenKey, previewStyleKey, mosaicGeometryKey, reassignMosaicPasses } from '../renderKeys';
@@ -173,7 +175,9 @@ const hiddenLondonControls = new Set(['towers', 'towerDensity', 'towerHeight', '
 export function Editor({ projectId, onBack }: { projectId: string; onBack: () => void }) {
   const { project, dirty, setProject, updateState, updateName, setGeometry, markSaved } = useEditorStore();
   const [loading, setLoading] = useState(true);
-  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
+  const [saveState, setSaveState] = useState<SaveState>('saved');
+  const syncError = useMcpSync(project, dirty, setSaveState);
+  const [paperError, setPaperError] = useState('');
   const [render, setRender] = useState<RenderStatus>({ active: false, value: 0, message: '' });
   const [gcodeOpen, setGcodeOpen] = useState(false);
   const [pngExporting, setPngExporting] = useState(false);
@@ -203,7 +207,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   useEffect(() => {
     setLoading(true);
     api.getProject(projectId).then((loaded) => {
-      if (!Object.keys(loaded.state.algorithmSettings).length) loaded.state.algorithmSettings = algorithmDefaults(loaded.state.algorithmId);
+      if (loaded.mode !== 'mcp' && !Object.keys(loaded.state.algorithmSettings).length) loaded.state.algorithmSettings = algorithmDefaults(loaded.state.algorithmId);
       loaded.state.rasterPlacement = { ...DEFAULT_RASTER_PLACEMENT, ...loaded.state.rasterPlacement };
       loaded.state.turtlePlacement = { ...DEFAULT_TURTLE_PLACEMENT, ...loaded.state.turtlePlacement };
       loaded.state.canvas.paperColour = loaded.state.canvas.paperColour ?? 'white';
@@ -232,7 +236,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
 
   useEffect(() => {
     const revision = ++saveRevision.current;
-    if (!project || !dirty) return;
+    if (!project || !dirty || project.mode === 'mcp') return;
     setSaveState('saving');
     const timeout = window.setTimeout(() => {
       api.saveProject(project.id, project.name, project.state).then((saved) => {
@@ -291,7 +295,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   }, [renderSignature]);
 
   useEffect(() => {
-    if (!project || !algorithmId) return;
+    if (!project || !algorithmId || project.mode === 'mcp') return;
     workerRef.current?.terminate();
     workerRef.current = null;
     setRender(previous => previous.active ? { active: false, value: 0, message: '' } : previous);
@@ -346,6 +350,14 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   if (loading) return <div className="loading-screen"><RefreshCw className="spin" /> Loading plot…</div>;
   if (!project) return <div className="loading-screen"><p>{render.error ?? 'Project not found.'}</p><button className="button" onClick={onBack}>Back to projects</button></div>;
   const state = project.state;
+  const resizePaper = (canvas: CanvasSettings) => {
+    if (project.mode === 'mcp' && !fitsCanvas(canvas, state.geometry.paths)) {
+      setPaperError('Keep the drawing inside the safe area.');
+      return;
+    }
+    setPaperError('');
+    updateState({ canvas });
+  };
   const definitionPasses = state.passes.filter(pass => pass.id !== state.passes[0]?.id && !pass.id.startsWith('scribble-colour-pass-'));
   const definitionPassId = definitionPasses.find(pass => pass.id === state.algorithmSettings.definitionPassId)?.id ?? definitionPasses[0]?.id ?? '';
   const algorithms = ALGORITHMS.filter((algorithm) => project.mode === 'engraving'
@@ -432,7 +444,20 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
       <button className="button secondary" disabled={pngExporting || render.active || render.stopped} onClick={() => setGcodeOpen(true)}><Download size={16} /> Export G-code</button>
     </header>
     <aside className="left-panel scroll-panel">
-      <Panel title="Source" open>
+      {project.mode === 'mcp' && saveState === 'conflict' && <div className="notice error">
+        Project changed remotely. Local edits are unsaved.
+        <button className="button quiet" onClick={() => window.location.reload()}>Discard edits and reload</button>
+      </div>}
+      <Panel title={project.mode === 'mcp' ? 'MCP' : 'Source'} open>
+        {project.mode === 'mcp' && <div className="stack">
+          <label>Server URL<input readOnly value={window.location.origin + '/mcp'} onFocus={event => event.target.select()} /></label>
+          <label>Project ID<input readOnly value={project.id} onFocus={event => event.target.select()} /></label>
+          <p className="panel-copy">{syncError || 'Streamable HTTP · No authentication'}</p>
+          {state.passes.map(pass => <div className="layer-row" key={pass.id}>
+            <span>{pass.name}{!pass.enabled && ' (off)'}</span>
+            <span>{state.geometry.paths.filter(path => path.passId === pass.id).length} paths</span>
+          </div>)}
+        </div>}
         {(project.mode === 'raster' || project.mode === 'engraving') && <div className="stack">
           <label className="file-drop"><FileImage /><span><strong>{state.sourceImage ? 'Replace image' : 'Import raster image'}</strong><small>PNG, JPEG or WebP</small></span><input type="file" accept="image/*" onChange={(event) => importImage(event.target.files?.[0])} /></label>
           {state.sourceImage && <><img className="source-thumb" style={automaticColours ? { filter: 'none' } : undefined} src={state.sourceImage} alt="Imported source" /><div className="source-placement">
@@ -543,9 +568,10 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
           <label className="check-field"><input type="checkbox" checked={state.canvas.greetingCard ?? false} onChange={event => updateState({ canvas: { ...state.canvas, greetingCard: event.target.checked } })} /> Greeting card mode</label>
           {state.canvas.greetingCard && <p className="panel-copy">Edit the A5 front here. PNG and G-code place it on the lower half of A4. Fold across the middle of the sheet.{state.canvas.heightMm > state.canvas.widthMm ? ' Portrait artwork turns 90° clockwise to fit.' : ''}</p>}
         </>}
-        <div className="field-row"><label>Width (mm)<NumberInput min="20" value={state.canvas.widthMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, preset: 'custom', widthMm: nextValue } })} /></label><label>Height (mm)<NumberInput min="20" value={state.canvas.heightMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, preset: 'custom', heightMm: nextValue } })} /></label></div>
+        <div className="field-row"><label>Width (mm)<NumberInput min="20" value={state.canvas.widthMm} onValueChange={widthMm => resizePaper({ ...state.canvas, preset: 'custom', widthMm })} /></label><label>Height (mm)<NumberInput min="20" value={state.canvas.heightMm} onValueChange={heightMm => resizePaper({ ...state.canvas, preset: 'custom', heightMm })} /></label></div>
         <label>Paper colour<select value={state.canvas.paperColour ?? 'white'} onChange={(event) => updateState({ canvas: { ...state.canvas, paperColour: event.target.value as PaperColour } })}><option value="white">White</option><option value="black">Black</option><option value="grey">Grey</option><option value="blue">Blue</option><option value="navy">Navy</option></select></label>
-        <label>Safe margin (mm)<NumberInput min="0" value={state.canvas.marginMm} onValueChange={nextValue => updateState({ canvas: { ...state.canvas, marginMm: nextValue } })} /></label>
+        <label>Safe margin (mm)<NumberInput min="0" value={state.canvas.marginMm} onValueChange={marginMm => resizePaper({ ...state.canvas, marginMm })} /></label>
+        {paperError && <div className="notice error">{paperError}</div>}
       </Panel>
       <Panel title="Borders">
         <BorderPanel state={state} updateState={updateState} />

@@ -1,6 +1,10 @@
 import type { DrawlandRequest, CanvasSettings, Project, ProjectMode, ProjectState, ProjectSummary } from '@plotter/core';
 import type { ImportedMap, MapSearchResult } from './vectorSources';
 
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const headers = new Headers(options?.headers);
   // A bodyless DELETE must not advertise an empty JSON payload: Fastify treats
@@ -9,7 +13,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...options, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => ({ error: response.statusText })) as { error?: string };
-    throw new Error(body.error ?? `Request failed (${response.status})`);
+    throw new ApiError(response.status, body.error ?? `Request failed (${response.status})`);
   }
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
@@ -17,8 +21,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 export const api = {
   listProjects: () => request<ProjectSummary[]>('/api/projects'),
   getProject: (id: string) => request<Project>(`/api/projects/${id}`),
+  getChanges: (id: string, since: string) => request<Project | undefined>(`/api/projects/${id}?since=${encodeURIComponent(since)}`, { cache: 'no-store' }),
   createProject: (input: { name: string; mode: ProjectMode; canvas: Partial<CanvasSettings> }) => request<Project>('/api/projects', { method: 'POST', body: JSON.stringify(input) }),
-  saveProject: (id: string, name: string, state: ProjectState) => request<ProjectSummary>(`/api/projects/${id}?summary=true`, { method: 'PUT', body: JSON.stringify({ name, state }) }),
+  saveProject: (id: string, name: string, state: ProjectState, expectedVersion?: string) => request<ProjectSummary>(`/api/projects/${id}?summary=true`, { method: 'PUT', body: JSON.stringify({ name, state, expectedVersion }) }),
   deleteProject: (id: string) => request<void>(`/api/projects/${id}`, { method: 'DELETE' }),
   searchMaps: (query: string) => request<MapSearchResult[]>(`/api/maps/search?q=${encodeURIComponent(query)}`),
   async drawland(input: DrawlandRequest, signal: AbortSignal, progress: (line: string) => void) {

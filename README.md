@@ -80,6 +80,12 @@ PLOTBOX_USER_AGENT="Plotbox/0.2 (your contact URL or email)"
 
 Review the [Nominatim usage policy](https://operations.osmfoundation.org/policies/nominatim/), [Overpass API guidance](https://wiki.openstreetmap.org/wiki/Overpass_API), and [Terrain Tiles source attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) before distributing or operating Plotbox for multiple users. A self-hosted or commercial provider is recommended beyond light personal use of OSM services.
 
+## MCP projects
+
+Choose **New project → MCP** or let an agent create one. Connect a Streamable HTTP client to `http://HOST:8787/mcp` with authentication set to **None**. The editor shows the server URL and project ID. Keep access restricted to trusted clients. Anyone who can reach this endpoint can edit or delete MCP projects.
+
+Ask the agent to draw outlines in millimetres from the top left, inside the safe margin. It can manage pen passes, colours, widths and feed rates. The canvas refreshes automatically. Review the drawing in Plotbox and use **Export G-code**. MCP has no machine controls.
+
 ## Run locally
 
 Requirements: Node.js 24 or newer and npm 11 or newer.
