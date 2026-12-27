@@ -462,6 +462,7 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {project.mode === 'mcp' && <div className="stack">
           <label>Server URL<input readOnly value={window.location.origin + '/mcp'} onFocus={event => event.target.select()} /></label>
           <label>Project ID<input readOnly value={project.id} onFocus={event => event.target.select()} /></label>
+          {state.mcpScene && <div className="layer-row"><strong>Vector scene</strong><span>{Object.keys(state.mcpScene.inks).length} inks</span></div>}
           <label className="file-drop"><FileImage /><span><strong>{state.sourceImage ? 'Replace reference' : 'Add reference image'}</strong>
             <small>{state.sourceName ?? 'PNG, JPEG or WebP'}</small></span>
             <input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => importImage(event.target.files?.[0])} />

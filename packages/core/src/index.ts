@@ -500,6 +500,7 @@ export interface GCodeSettings {
 }
 
 export interface ProjectState {
+  mcpScene?: { id: string; svg: string; inks: Record<string, string>; elementIds: string[] };
   mcpShapes?: Record<string, { passId: string; source: object }>;
   mcpTrace?: { colourCount: number; minRegionPixels: number; paperTolerance: number; fit: RasterPlacementSettings['fit'] };
   isometric?: IsometricSettings;

@@ -5,7 +5,7 @@ const tau = 2 * Math.PI;
 const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 // Flatten in paper coordinates, retaining separate subpaths for pen lifts and holes.
-export function svgContours(d: string): Contour[] {
+export function svgContours(d: string, tolerance = 0.025): Contour[] {
   const tokens = d.match(/[a-z]|[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|[^\s,]/gi) ?? [];
   const contours: Contour[] = [];
   let i = 0, count = 0, command = '', previous = '';
@@ -32,7 +32,7 @@ export function svgContours(d: string): Contour[] {
       const t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
       return Math.hypot(q.x - a.x - t * dx, q.y - a.y - t * dy);
     };
-    if (depth >= 16 || Math.max(distance(b), distance(c)) <= 0.025) return line(end);
+    if (depth >= 16 || Math.max(distance(b), distance(c)) <= tolerance) return line(end);
     const ab = midpoint(a, b), bc = midpoint(b, c), cd = midpoint(c, end);
     const left = midpoint(ab, bc), right = midpoint(bc, cd), middle = midpoint(left, right);
     cubic(a, ab, left, middle, depth + 1);
@@ -53,7 +53,7 @@ export function svgContours(d: string): Contour[] {
     let delta = Math.atan2((-y - v) / ry, (-x - u) / rx) - start;
     if (sweep && delta < 0) delta += tau;
     if (!sweep && delta > 0) delta -= tau;
-    const steps = Math.ceil(Math.abs(delta) / (2 * Math.acos(1 - Math.min(0.05, 0.025 / Math.max(rx, ry)))));
+    const steps = Math.ceil(Math.abs(delta) / (2 * Math.acos(1 - Math.min(0.05, tolerance / Math.max(rx, ry)))));
     if (!Number.isFinite(steps) || steps > 50000) throw new Error('Invalid or oversized SVG arc.');
     for (let step = 1; step < steps; step++) {
       const t = start + delta * step / steps;
@@ -111,7 +111,7 @@ export type Fill = 'solid' | 'hatch' | 'crosshatch' | 'none';
 export type Style = { fill?: Fill; spacingMm?: number; angle?: number; outline?: boolean; outlinePassId?: string };
 
 // Intersect all subpaths together using the even-odd rule. Inset both ends for round pen caps.
-export function fillContours(contours: Contour[], style: Style, width: number): Point[][] {
+export function fillContours(contours: Contour[], style: Style, width: number, allowEmpty = false, budget?: { remaining: number }): Point[][] {
   if (contours.some(c => !c.closed || c.points.length < 3)) throw new Error('Use closed shapes or close each SVG subpath with Z to fill.');
   const spacing = style.spacingMm ?? (style.fill === 'solid' ? width * 0.85 : Math.max(width, 1.2));
   if (!Number.isFinite(spacing) || spacing <= 0) throw new Error('Invalid pen width.');
@@ -128,6 +128,7 @@ export function fillContours(contours: Contour[], style: Style, width: number): 
         const low = Math.ceil(Math.min(a.y, b.y) / spacing - 0.5);
         const high = Math.ceil(Math.max(a.y, b.y) / spacing - 0.5);
         if (!Number.isSafeInteger(low) || !Number.isSafeInteger(high) || (work += high - low) > 150000) throw new Error('Fill too dense. Increase spacing.');
+        if (budget && (budget.remaining -= high - low) < 0) throw new Error('Too many fill intersections. Reduce repeats or increase spacing.');
         for (let row = low; row < high; row++) {
           const xs = rows.get(row) ?? [];
           xs.push(a.x + ((row + 0.5) * spacing - a.y) * (b.x - a.x) / (b.y - a.y));
@@ -146,6 +147,6 @@ export function fillContours(contours: Contour[], style: Style, width: number): 
       }
     }
   }
-  if (!lines.length) throw new Error('No fill fits. Reduce pen width or spacing.');
+  if (!lines.length && !allowEmpty) throw new Error('No fill fits. Reduce pen width or spacing.');
   return lines;
 }

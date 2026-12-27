@@ -21,6 +21,7 @@
     "drawland": "0.6.1",
     "fastify": "^5.6.0",
     "pngjs": "^7.0.0",
+    "saxes": "^6.0.0",
     "sharp": "^0.34.5"
   },
   "devDependencies": {

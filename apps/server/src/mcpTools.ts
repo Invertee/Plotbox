@@ -7,6 +7,8 @@ import { createProject, deleteProject, getProject, listProjects, updateProject }
 import { fillContours, svgContours, type Style } from './mcpPaths.js';
 import { isTrace, preview, traceImage, type TraceInput } from './mcpImage.js';
 import { pathLength } from '@plotter/geometry';
+import { compose, guide, type SceneInput } from './mcpScene.js';
+import { editSvg, parseSvg, serialize, type Change } from './mcpSvg.js';
 
 const ajv = new Ajv({ ownProperties: true });
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
@@ -61,6 +63,7 @@ function describe({ id, name, updatedAt, state }: Project) {
     id, name, updatedAt, canvas, travelFeed: gcode.travelFeed, pathCount: geometry.paths.length,
     shapeCount: new Set(geometry.paths.map(p => p.shapeId ?? p.id)).size,
     reference: state.sourceImage ? { name: state.sourceName, trace: state.mcpTrace } : undefined,
+    scene: state.mcpScene && { id: state.mcpScene.id, inks: state.mcpScene.inks, elementIds: state.mcpScene.elementIds.slice(0, 100) },
     palette: geometry.colourSeparation?.palette.filter(c => c.pixels).map(c => ({
       ...c, shapeId: 'trace-' + c.id, ...state.colourSeparation?.colours[c.id],
     })),
@@ -185,6 +188,7 @@ function draw({ projectId, passId, shapes }: Target & { passId: string; shapes: 
   let points = 0, strokes = 0;
   for (const shape of shapes) {
     const id = shape.id ?? makeId('shape');
+    if (id === state.mcpScene?.id) throw new ToolError('Use edit_scene for the SVG composition.');
     if (shape.id && (!existing.has(id) || batches.has(id) || isTrace(id))) throw new ToolError('Invalid or duplicate shape ID. Edit image colours with trace_image.');
     const target = shape.passId ?? passId;
     const pen = penFor(target);
@@ -272,7 +276,48 @@ async function trace({ projectId, ...args }: TraceInput & Target) {
   return { ...result, ...save(project) };
 }
 
+const penWidthMm = { type: 'number', minimum: 0.05, maximum: 10, description: 'Optional width override for every scene pen, including reused pens.' };
+const svg = { type: 'string', minLength: 1, maxLength: 250000 };
+const inks = { type: 'array', maxItems: 32, description: 'Optional palette. Map an SVG hex colour to an existing pass or name a new pen. New pens follow array order.',
+  items: object({ color: { type: 'string', pattern: '^#([a-fA-F0-9]{3}|[a-fA-F0-9]{6})$' }, passId: id, name, widthMm: penWidthMm, xyFeed: feed }, ['color']) };
+const sceneFields = { projectId, inks, penWidthMm, expectedVersion: { ...id, description: 'Optional updatedAt from get_project.' } };
+const changes = { type: 'array', minItems: 1, maxItems: 40, items: object({
+  action: { type: 'string', enum: ['append', 'replace', 'remove', 'set'] },
+  id: { ...id, description: 'Element id. Omit to append to the root.' },
+  svg: { ...svg, description: 'SVG fragment for append or replace.' },
+  attributes: { type: 'object', maxProperties: 32, additionalProperties: { type: 'string', maxLength: 100000 } },
+}, ['action']) };
+
+type WriteScene = Target & Omit<SceneInput, 'svg'> & { expectedVersion?: string } &
+  ({ svg: string; replace?: boolean } | { changes: Change[] });
+
+function writeScene(args: WriteScene) {
+  const project = load(args.projectId);
+  const scene = project.state.mcpScene;
+  if (args.expectedVersion && args.expectedVersion !== project.updatedAt) throw new ToolError('Project changed. Read get_project again.');
+  if ('svg' in args && scene && !args.replace) throw new ToolError('Scene already exists. Use edit_scene or set replace to true.');
+  if ('changes' in args && !scene) throw new ToolError('Create the scene with compose_scene first.');
+  let result;
+  try {
+    const svg = 'svg' in args ? args.svg : editSvg(scene!.svg, args.changes);
+    result = compose(project.state, { svg, inks: args.inks, penWidthMm: args.penWidthMm });
+  } catch (error) { throw new ToolError((error as Error).message); }
+  return { ...result, ...save(project) };
+}
+
 export const tools = [
+  tool('scene_guide', 'Read the SVG drawing vocabulary and a complete original vector example. Use for text-to-plot requests without a reference image.', object({}), () => guide, true),
+  tool('compose_scene', 'Create a complete plot directly from a description. Author SVG markup with viewBox, named groups, paths, primitives, defs/use, transforms and text. Use scene_guide for syntax. Colours become pen passes. Filled objects hide strokes behind them. Inspect preview_project and refine with edit_scene. Independent strokes and traces are retained.',
+    object({ ...sceneFields, svg, replace: { type: 'boolean', description: 'Replace an existing SVG composition.' } }, ['projectId', 'svg']), writeScene),
+  tool<Target & { id?: string }>('get_scene', 'Read the editable SVG composition or a single named element by id.', object({ projectId, id }, ['projectId']), args => {
+    const project = load(args.projectId);
+    const scene = project.state.mcpScene;
+    if (!scene) throw new ToolError('No scene. Start with compose_scene.');
+    const element = args.id ? parseSvg(scene.svg).ids.get(args.id) : undefined;
+    if (args.id && !element) throw new ToolError('Unknown SVG element.');
+    return { sceneId: scene.id, updatedAt: project.updatedAt, inks: scene.inks, svg: element ? serialize(element) : scene.svg };
+  }, true),
+  tool('edit_scene', 'Revise an SVG scene in one operation. Append SVG fragments to root or groups, replace or remove named elements, or set attributes like transform, fill and data-spacing. The scene is replotted with current pen widths and hidden strokes removed.', object({ ...sceneFields, changes }, ['projectId', 'changes']), writeScene),
   tool('list_projects', 'List only MCP projects.', object({}), () => listProjects().filter(project => project.mode === 'mcp'), true),
   tool<{ name: string } & Partial<CanvasSettings>>('create_project', 'Create an MCP project with two pen passes. Defaults to A4 portrait, 10 mm margin. Custom dimensions follow orientation.', object({
     name, preset: { type: 'string', enum: ['A5', 'A4', 'A3', 'A2', 'custom'] },
@@ -326,7 +371,7 @@ export const tools = [
       groups.set(id, group);
     }
     const paths = [...groups].slice(offset, offset + limit).map(([id, { first, count }]) => ({
-      ...first, id, strokeCount: count, source: mcpShapes?.[id]?.source,
+      ...first, id, strokeCount: count, source: id.startsWith('scene-') ? { type: 'scene' } : mcpShapes?.[id]?.source,
     }));
     return { total: groups.size, paths };
   }, true),
@@ -340,6 +385,7 @@ export const tools = [
     if (shapeIds.some(id => !existing.has(id))) throw new ToolError('Unknown shape ID.');
     const paths = geometry.paths.filter(path => !ids.has(path.shapeId ?? path.id));
     for (const id of ids) {
+      if (id === project.state.mcpScene?.id) project.state.mcpScene = undefined;
       if (project.state.mcpShapes) delete project.state.mcpShapes[id];
       const treatment = isTrace(id) && project.state.colourSeparation?.colours[id.slice(6)];
       if (treatment) treatment.enabled = false;

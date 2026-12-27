@@ -132,7 +132,10 @@ export async function traceImage(state: ProjectState, args: TraceInput) {
     path.id = 'trace-' + path.id;
     paths.push(path);
   }
-  if (args.replaceArtwork) state.mcpShapes = {};
+  if (args.replaceArtwork) {
+    state.mcpShapes = {};
+    state.mcpScene = undefined;
+  }
   state.geometry = { ...result, paths };
   state.mcpTrace = { colourCount, minRegionPixels, paperTolerance, fit };
   state.colourSeparation = treatments;

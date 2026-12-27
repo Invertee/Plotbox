@@ -3,6 +3,6 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts", "./colourSeparation": "./src/colourSeparation.ts" },
+  "exports": { ".": "./src/index.ts", "./colourSeparation": "./src/colourSeparation.ts", "./futural": "./src/futural.json" },
   "dependencies": { "@plotter/core": "*", "@plotter/geometry": "*" }
 }
