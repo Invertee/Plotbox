@@ -20,6 +20,12 @@ export function PenSettings({ algorithmId, pass, pen, updatePass, updatePen, onC
         Pass name
         <input value={pass.name} onChange={(event) => updatePass(pass.id, { name: event.target.value })} />
       </label>
+      {algorithmId === 'mcp' && <label>Path order
+        <select value={pass.pathOrder ?? 'optimise'} onChange={event => updatePass(pass.id, { pathOrder: event.target.value as PlotPass['pathOrder'] })}>
+          <option value="optimise">Minimise travel</option>
+          <option value="asDrawn">As drawn</option>
+        </select>
+      </label>}
       {isColourVariant(algorithmId) && pass.id.startsWith('colour-pass-') && (
         <details>
           <summary>Rotate, scale and offset</summary>

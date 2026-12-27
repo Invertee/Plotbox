@@ -23,7 +23,7 @@ export function registerMcp(app: FastifyInstance) {
   app.get('/mcp', { onRequest: checkHeaders }, async (_, reply) => reply.code(405).header('Allow', 'POST').send());
   app.post('/mcp', {
     onRequest: checkHeaders,
-    bodyLimit: 4 * 1024 * 1024,
+    bodyLimit: 17 * 1024 * 1024,
     errorHandler(error, request, reply) {
       if (error.statusCode === 400) return reply.code(400).send(rpcError(null, -32700, 'Parse error'));
       if (error.statusCode === 413 || error.statusCode === 415) return reply.code(error.statusCode).send(rpcError(null, -32600, 'Invalid request body'));
@@ -45,8 +45,8 @@ export function registerMcp(app: FastifyInstance) {
         return success({
           protocolVersion: versions.includes(String(params.protocolVersion)) ? params.protocolVersion : versions[0],
           capabilities: { tools: {} },
-          serverInfo: { name: 'plotbox', version: '1.0.0' },
-          instructions: 'Use get_project before drawing. Review and export G-code in Plotbox. No machine control is exposed.',
+          serverInfo: { name: 'plotbox', version: '0.3.29' },
+          instructions: 'Use get_project before drawing. For a reference image use trace_image with the attachment or saved reference, then preview_project. Refine palette mappings and add details with draw_shapes. For vector art use filled SVG path data. Review and export G-code in Plotbox.',
         });
       case 'ping': return success({});
       case 'tools/list': return success({ tools: tools.map(tool => tool.definition) });
@@ -54,7 +54,8 @@ export function registerMcp(app: FastifyInstance) {
         const tool = tools.find(item => item.definition.name === params.name);
         if (!tool) return rpcError(id, -32602, 'Unknown tool');
         try {
-          const result = tool.call(params.arguments === undefined ? {} : params.arguments);
+          const result = await tool.call(params.arguments === undefined ? {} : params.arguments);
+          if (params.name === 'preview_project') return success({ content: [result] });
           return success({ content: [{ type: 'text', text: JSON.stringify(result) }] });
         } catch (error) {
           if (!(error instanceof ToolError)) throw error;

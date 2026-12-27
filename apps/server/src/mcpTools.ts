@@ -4,6 +4,9 @@ import {
   type CanvasSettings, type PenProfile, type PlotPath, type Point, type Project,
 } from '@plotter/core';
 import { createProject, deleteProject, getProject, listProjects, updateProject } from './database.js';
+import { fillContours, svgContours, type Style } from './mcpPaths.js';
+import { isTrace, preview, traceImage, type TraceInput } from './mcpImage.js';
+import { pathLength } from '@plotter/geometry';
 
 const ajv = new Ajv({ ownProperties: true });
 const object = (properties: Record<string, unknown>, required = Object.keys(properties)) =>
@@ -22,7 +25,8 @@ function tool<T>(name: string, description: string, inputSchema: ReturnType<type
   run: (args: T) => unknown, readOnlyHint = false, destructiveHint = !readOnlyHint) {
   const validate = ajv.compile<T>(inputSchema);
   return {
-    definition: { name, description, inputSchema, annotations: { readOnlyHint, destructiveHint, openWorldHint: false } },
+    definition: { name, description, inputSchema, annotations: { readOnlyHint, destructiveHint, openWorldHint: name === 'trace_image' },
+      ...(name === 'trace_image' ? { _meta: { 'openai/fileParams': ['file'] } } : {}) },
     call(args: unknown) {
       if (!validate(args)) throw new ToolError(ajv.errorsText(validate.errors, { dataVar: 'arguments' }));
       return run(args);
@@ -38,15 +42,39 @@ function load(projectId: string) {
 
 function describe({ id, name, updatedAt, state }: Project) {
   const { canvas, passes, pens, geometry, gcode } = state;
-  const counts = new Map<string, number>();
-  for (const path of geometry.paths) counts.set(path.passId, (counts.get(path.passId) ?? 0) + 1);
+  const counts = new Map<string, Set<string>>();
+  const stats = new Map<string, { strokeCount: number; drawingMm: number }>();
+  for (const path of geometry.paths) {
+    const ids = counts.get(path.passId) ?? new Set<string>();
+    ids.add(path.shapeId ?? path.id);
+    counts.set(path.passId, ids);
+    const lengths = stats.get(path.passId) ?? { strokeCount: 0, drawingMm: 0 };
+    lengths.strokeCount++;
+    lengths.drawingMm += pathLength(path);
+    if (path.closed && path.points.length) {
+      const first = path.points[0]!, last = path.points.at(-1)!;
+      lengths.drawingMm += Math.hypot(first.x - last.x, first.y - last.y);
+    }
+    stats.set(path.passId, lengths);
+  }
   return {
-    id, name, updatedAt, canvas, travelFeed: gcode.travelFeed, shapeCount: geometry.paths.length,
-    passes: passes.map(pass => ({ ...pass, pen: pens.find(pen => pen.id === pass.penId), shapeCount: counts.get(pass.id) ?? 0 })),
+    id, name, updatedAt, canvas, travelFeed: gcode.travelFeed, pathCount: geometry.paths.length,
+    shapeCount: new Set(geometry.paths.map(p => p.shapeId ?? p.id)).size,
+    reference: state.sourceImage ? { name: state.sourceName, trace: state.mcpTrace } : undefined,
+    palette: geometry.colourSeparation?.palette.filter(c => c.pixels).map(c => ({
+      ...c, shapeId: 'trace-' + c.id, ...state.colourSeparation?.colours[c.id],
+    })),
+    passes: passes.map(pass => ({
+      ...pass, pen: pens.find(pen => pen.id === pass.penId), shapeCount: counts.get(pass.id)?.size ?? 0,
+      strokeCount: stats.get(pass.id)?.strokeCount ?? 0, drawingMm: Math.round(stats.get(pass.id)?.drawingMm ?? 0),
+    })),
   };
 }
 
 function save(project: Project) {
+  const paths = project.state.geometry.paths;
+  if (paths.length > 50000 || paths.reduce((sum, path) => sum + path.points.length, 0) > 500000)
+    throw new ToolError('Maximum 500,000 points and 50,000 strokes per project.');
   const updated = updateProject(project.id, { name: project.name, state: project.state, expectedVersion: project.updatedAt });
   if (!updated) throw new ToolError('Project changed. Read the project again.');
   return describe(updated);
@@ -54,10 +82,10 @@ function save(project: Project) {
 
 type Target = { projectId: string };
 type PassSettings = Target & Partial<Pick<PenProfile, 'color' | 'widthMm' | 'xyFeed' | 'zUpFeed' | 'zDownFeed'>> & {
-  passId?: string; name?: string; enabled?: boolean; position?: number;
+  passId?: string; name?: string; enabled?: boolean; position?: number; pathOrder?: 'optimise' | 'asDrawn';
 };
 
-function setPass({ projectId, passId, name, enabled, position, ...settings }: PassSettings) {
+function setPass({ projectId, passId, name, enabled, position, pathOrder, ...settings }: PassSettings) {
   const project = load(projectId);
   const { passes, pens } = project.state;
   if (!passId) {
@@ -75,6 +103,7 @@ function setPass({ projectId, passId, name, enabled, position, ...settings }: Pa
   Object.assign(pen, settings);
   if (name) pass.name = name.trim();
   if (enabled !== undefined) pass.enabled = enabled;
+  if (pathOrder) pass.pathOrder = pathOrder;
   if (position !== undefined) {
     if (position > passes.length) throw new ToolError('Position exceeds pass count.');
     passes.splice(passes.indexOf(pass), 1);
@@ -83,7 +112,8 @@ function setPass({ projectId, passId, name, enabled, position, ...settings }: Pa
   return { passId, ...save(project) };
 }
 
-type Shape = { id?: string } & (
+type Shape = Style & { id?: string; passId?: string } & (
+  | { type: 'path'; d: string; viewBox?: { x: number; y: number; width: number; height: number } }
   | { type: 'line'; x1: number; y1: number; x2: number; y2: number }
   | { type: 'rectangle'; x: number; y: number; width: number; height: number }
   | { type: 'circle'; cx: number; cy: number; radius: number }
@@ -91,12 +121,21 @@ type Shape = { id?: string } & (
   | { type: 'polygon' | 'polyline'; points: Point[] }
 );
 
-const shape = (type: string, fields: Record<string, unknown>) =>
-  object({ type: { type: 'string', const: type }, id: { ...id, description: 'Existing shape to replace. Omit to add.' }, ...fields }, ['type', ...Object.keys(fields)]);
+const style = {
+  passId: id, angle: { type: 'number', minimum: -360, maximum: 360 },
+  spacingMm: { type: 'number', minimum: 0.05, maximum: 20 }, outline: { type: 'boolean' },
+};
+const shape = (type: string, fields: Record<string, unknown>, required = Object.keys(fields)) =>
+  object({ type: { type: 'string', const: type }, id: { ...id, description: 'Existing shape to replace. Omit to add.' },
+    ...style, fill: { type: 'string', enum: ['solid', 'hatch', 'crosshatch', 'none'] }, outlinePassId: id, ...fields }, ['type', ...required]);
 const points = { type: 'array', items: object({ x: number, y: number }), maxItems: 10000 };
 const shapes = {
   type: 'array', minItems: 1, maxItems: 500,
   items: { anyOf: [
+    shape('path', {
+      d: { type: 'string', minLength: 1, maxLength: 100000, description: 'SVG path data. Close filled subpaths with Z. Even-odd holes.' },
+      viewBox: { ...object({ x: number, y: number, width: positive, height: positive }), description: 'Optional source viewBox fitted to the safe area, preserving aspect ratio. Use the same box for all paths in an illustration.' },
+    }, ['d']),
     shape('line', { x1: number, y1: number, x2: number, y2: number }),
     shape('rectangle', { x: number, y: number, width: positive, height: positive }),
     shape('circle', { cx: number, cy: number, radius: positive }),
@@ -106,7 +145,7 @@ const shapes = {
   ] },
 };
 
-function vertices(shape: Shape): Point[] {
+function vertices(shape: Exclude<Shape, { type: 'path' }>): Point[] {
   switch (shape.type) {
     case 'line': return [{ x: shape.x1, y: shape.y1 }, { x: shape.x2, y: shape.y2 }];
     case 'rectangle': {
@@ -132,32 +171,105 @@ function vertices(shape: Shape): Point[] {
 
 function draw({ projectId, passId, shapes }: Target & { passId: string; shapes: Shape[] }) {
   const project = load(projectId);
-  const { geometry, passes, canvas, layers } = project.state;
-  if (!passes.some(pass => pass.id === passId)) throw new ToolError('Unknown pass.');
-  const indices = new Map(geometry.paths.map((path, index) => [path.id, index]));
-  const ids = new Set<string>();
-  let count = geometry.paths.reduce((sum, path) => sum + path.points.length, 0);
+  const state = project.state;
+  const { geometry, passes, pens, canvas, layers } = state;
+  const penFor = (id: string) => {
+    const pen = pens.find(p => p.id === passes.find(pass => pass.id === id)?.penId);
+    if (!pen || (pen.mediaType ?? 'pen') !== 'pen') throw new ToolError('Unknown pen pass.');
+    return pen;
+  };
+  penFor(passId);
+  const existing = new Set(geometry.paths.map(path => path.shapeId ?? path.id));
+  const batches = new Map<string, PlotPath[]>();
+  const sources = state.mcpShapes ??= {};
+  let points = 0, strokes = 0;
   for (const shape of shapes) {
     const id = shape.id ?? makeId('shape');
-    const index = indices.get(id);
-    if (shape.id && (index === undefined || ids.has(id))) throw new ToolError('Unknown or duplicate shape ID.');
-    const path: PlotPath = {
-      id, passId, layerId: layers[0]!.id, points: vertices(shape), preserveGaps: true,
-      closed: shape.type !== 'line' && shape.type !== 'polyline',
-    };
-    if (!fitsCanvas(canvas, [path])) throw new ToolError('Keep all shapes inside the safe margin. Check get_project for paper dimensions.');
-    if (!path.points.some(p => p.x !== path.points[0]!.x || p.y !== path.points[0]!.y)) throw new ToolError('Shape has zero length.');
-    count += path.points.length;
-    if (index === undefined) geometry.paths.push(path);
-    else {
-      count -= geometry.paths[index]!.points.length;
-      geometry.paths[index] = path;
-    }
-    if (count > 500000 || geometry.paths.length > 50000) throw new ToolError('Maximum 500,000 points and 50,000 shapes per project.');
-    ids.add(id);
+    if (shape.id && (!existing.has(id) || batches.has(id) || isTrace(id))) throw new ToolError('Invalid or duplicate shape ID. Edit image colours with trace_image.');
+    const target = shape.passId ?? passId;
+    const pen = penFor(target);
+    const filled = !!shape.fill && shape.fill !== 'none';
+    const outline = shape.outline ?? (!!shape.outlinePassId || !filled);
+    if (!filled && !outline) throw new ToolError('Choose a fill or an outline.');
+    if (shape.outlinePassId) penFor(shape.outlinePassId);
+    const base = { layerId: layers[0]!.id, passId: target, preserveGaps: true };
+    const paths: PlotPath[] = [];
+    try {
+      const contours = shape.type === 'path' ? svgContours(shape.d) :
+        [{ points: vertices(shape), closed: shape.type !== 'line' && shape.type !== 'polyline' }];
+      if (shape.type === 'path' && shape.viewBox) {
+        const { x, y, width, height } = shape.viewBox;
+        const scale = Math.min((canvas.widthMm - 2 * canvas.marginMm) / width, (canvas.heightMm - 2 * canvas.marginMm) / height);
+        const left = (canvas.widthMm - width * scale) / 2, top = (canvas.heightMm - height * scale) / 2;
+        for (const contour of contours) contour.points = contour.points.map(p => ({
+          x: left + (p.x - x) * scale, y: top + (p.y - y) * scale,
+        }));
+      }
+      for (const contour of contours) {
+        if (!fitsCanvas(canvas, [{ ...base, id, ...contour }])) throw new Error('Keep all shapes inside the safe margin.');
+        if (!contour.points.some(p => p.x !== contour.points[0]!.x || p.y !== contour.points[0]!.y)) throw new Error('Shape has zero length.');
+      }
+      if (filled) {
+        for (const line of fillContours(contours, shape, pen.widthMm)) {
+          paths.push({ ...base, id: id + '-' + paths.length, shapeId: id, points: line, closed: false });
+        }
+      }
+      if (outline) for (const contour of contours) {
+        paths.push({ ...base, ...contour, id: paths.length ? id + '-' + paths.length : id,
+          shapeId: id, passId: shape.outlinePassId ?? target });
+      }
+    } catch (error) { throw new ToolError((error as Error).message); }
+    points += paths.reduce((sum, path) => sum + path.points.length, 0);
+    strokes += paths.length;
+    if (points > 500000 || strokes > 50000) throw new ToolError('Reduce drawing density.');
+    batches.set(id, paths);
+    sources[id] = { passId: target, source: shape };
   }
+  // Keep replacements in their original positions, even for explicit path ordering.
+  const ids = [...batches.keys()];
+  const result: PlotPath[] = [];
+  for (const path of geometry.paths) {
+    const id = path.shapeId ?? path.id;
+    if (!batches.has(id)) result.push(path);
+    else {
+      for (const stroke of batches.get(id)!) result.push(stroke);
+      batches.set(id, []);
+    }
+  }
+  for (const batch of batches.values()) for (const stroke of batch) result.push(stroke);
+  geometry.paths = result;
   geometry.generatedAt = new Date().toISOString();
-  return { shapeIds: [...ids], ...save(project) };
+  return { shapeIds: ids, ...save(project) };
+}
+
+const file = object({
+  download_url: { type: 'string', maxLength: 16384 }, file_id: { type: 'string' },
+  file_name: { type: 'string', maxLength: 512 }, mime_type: { type: 'string' },
+}, ['download_url', 'file_id']);
+
+const traceSchema = object({
+  projectId, file, imageBase64: { type: 'string', maxLength: 16777300, description: 'PNG, JPEG or WebP bytes for clients without attachment support.' },
+  colourCount: { type: 'integer', minimum: 2, maximum: 16 },
+  paletteOnly: { type: 'boolean', description: 'Save the reference and report detectedPalette without drawing. Use this first to choose existing passes. Repeat the same colourCount, minRegionPixels and paperTolerance when tracing.' },
+  minRegionPixels: { type: 'integer', minimum: 2, maximum: 10000 },
+  paperTolerance: { type: 'integer', minimum: 0, maximum: 120, description: 'Skip pixels close to paper in each RGB channel. Default 30. Zero keeps every colour.' },
+  fit: { type: 'string', enum: ['contain', 'cover', 'stretch'] },
+  penWidthMm: { type: 'number', minimum: 0.05, maximum: 10, description: 'Override width of all mapped pens, in mm.' },
+  mappings: { type: 'array', maxItems: 16, items: object({
+    colourId: { type: 'string', pattern: '^[0-9]{1,2}$' }, enabled: { type: 'boolean' },
+    ...style, fill: { type: 'string', enum: ['solid', 'hatch', 'crosshatch', 'outline'] },
+  }, ['colourId']) },
+  replaceArtwork: { type: 'boolean', description: 'Also remove manually drawn shapes. Default false.' },
+}, ['projectId']);
+
+async function trace({ projectId, ...args }: TraceInput & Target) {
+  const project = load(projectId);
+  let result;
+  try { result = await traceImage(project.state, args); }
+  catch (error) {
+    throw new ToolError(error instanceof Error && !error.message.includes('http') ? error.message : 'Could not read image. Try uploading the reference in Plotbox.');
+  }
+  return { ...result, ...save(project) };
 }
 
 export const tools = [
@@ -175,13 +287,14 @@ export const tools = [
     if (!fitsCanvas(canvas, [])) throw new ToolError('Margin leaves no drawable area.');
     return describe(createProject({ id: crypto.randomUUID(), name: name.trim(), mode: 'mcp', state: createDefaultState('mcp', canvas) }));
   }, false, false),
-  tool<Target>('get_project', 'Read canvas dimensions, pen settings, ordered passes and shape counts.', object({ projectId }), args => describe(load(args.projectId)), true),
+  tool<Target>('get_project', 'Read canvas, reference, palette, pen settings and ordered passes. Use stroke counts and drawing length in mm before post-processing to compare fill methods.', object({ projectId }), args => describe(load(args.projectId)), true),
   tool<Target & { name: string }>('rename_project', 'Rename an MCP project.', object({ projectId, name }), args =>
     save({ ...load(args.projectId), name: args.name.trim() })),
   tool<Target>('delete_project', 'Permanently delete an MCP project and its artwork.', object({ projectId }), args =>
     ({ deleted: deleteProject(load(args.projectId).id) })),
   tool<PassSettings>('set_pass', 'Omit passId to add a pen pass or supply it to edit one. Position starts at 1. Pen settings affect all passes sharing the pen.', object({
     projectId, passId: id, name, enabled: { type: 'boolean' }, position: { type: 'integer', minimum: 1 },
+    pathOrder: { type: 'string', enum: ['optimise', 'asDrawn'], description: 'Minimise pen travel (default), or preserve authored stroke order and direction.' },
     color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }, widthMm: { ...positive, maximum: 100 },
     xyFeed: feed, zUpFeed: feed, zDownFeed: feed,
   }, ['projectId']), setPass),
@@ -196,13 +309,26 @@ export const tools = [
     project.state.gcode.travelFeed = args.travelFeed;
     return save(project);
   }),
-  tool('draw_shapes', 'Add outlines to one pass in paper mm from top left, X right, Y down. Stay within the safe margin. Supply an existing shape id to replace or move it to this pass. Returns IDs in input order.', object({ projectId, passId: id, shapes }), draw),
-  tool<Target & { offset?: number; limit?: number; passId?: string }>('list_shapes', 'Read plotted paths and shape IDs, optionally by pass. Curves return sampled points.', object({
+  tool('trace_image', 'Convert an attached reference or the saved image into pen passes. Use paletteOnly first for existing pens. Map detected colour IDs (light to dark) to passId, fill, angle, hatch spacing or enabled. Unmapped colours get automatic pens. Defaults to 8 colours, solid fill at 85% pen width and contain. Call again without file to refine. Replaces the previous trace, retaining manual shapes unless replaceArtwork is true.', traceSchema, trace),
+  tool<Target>('preview_project', 'Return a PNG of the plotted strokes on the project paper. Check fill density, gaps and pen colours before refining.', object({ projectId }),
+    args => preview(load(args.projectId).state), true),
+  tool('draw_shapes', 'Draw or replace whole shapes in paper mm from top left. Use per-shape passId to override the batch pen. Fill defaults to none. For solid, hatch or crosshatch, set angle in degrees and optional spacingMm. Set outlinePassId for a separate outline. Use path with SVG d for curves and holes. Use polyline for an exact continuous pen route. Supply an existing id to replace all strokes of that shape.', object({ projectId, passId: id, shapes }), draw),
+  tool<Target & { offset?: number; limit?: number; passId?: string }>('list_shapes', 'Read logical shapes, source parameters, first plotted stroke and stroke counts. Optionally filter by pass.', object({
     projectId, passId: id, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
   }, ['projectId']), ({ projectId, passId, offset = 0, limit = 20 }) => {
-    const { paths } = load(projectId).state.geometry;
-    const selected = passId ? paths.filter(path => path.passId === passId) : paths;
-    return { total: selected.length, paths: selected.slice(offset, offset + limit) };
+    const { geometry, mcpShapes } = load(projectId).state;
+    const groups = new Map<string, { first: PlotPath; count: number }>();
+    for (const path of geometry.paths) {
+      if (passId && path.passId !== passId) continue;
+      const id = path.shapeId ?? path.id;
+      const group = groups.get(id) ?? { first: path, count: 0 };
+      group.count++;
+      groups.set(id, group);
+    }
+    const paths = [...groups].slice(offset, offset + limit).map(([id, { first, count }]) => ({
+      ...first, id, strokeCount: count, source: mcpShapes?.[id]?.source,
+    }));
+    return { total: groups.size, paths };
   }, true),
   tool<Target & { shapeIds: string[] }>('delete_shapes', 'Remove selected shapes by ID.', object({
     projectId, shapeIds: { type: 'array', minItems: 1, maxItems: 500, uniqueItems: true, items: id },
@@ -210,8 +336,14 @@ export const tools = [
     const project = load(projectId);
     const { geometry } = project.state;
     const ids = new Set(shapeIds);
-    const paths = geometry.paths.filter(path => !ids.has(path.id));
-    if (geometry.paths.length - paths.length !== ids.size) throw new ToolError('Unknown shape ID.');
+    const existing = new Set(geometry.paths.map(path => path.shapeId ?? path.id));
+    if (shapeIds.some(id => !existing.has(id))) throw new ToolError('Unknown shape ID.');
+    const paths = geometry.paths.filter(path => !ids.has(path.shapeId ?? path.id));
+    for (const id of ids) {
+      if (project.state.mcpShapes) delete project.state.mcpShapes[id];
+      const treatment = isTrace(id) && project.state.colourSeparation?.colours[id.slice(6)];
+      if (treatment) treatment.enabled = false;
+    }
     geometry.paths = paths;
     geometry.generatedAt = new Date().toISOString();
     return save(project);

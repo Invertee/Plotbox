@@ -153,13 +153,16 @@ function clip(a: Point, b: Point, bounds: Bounds): Edge | undefined {
 }
 
 type ColourGenerationOptions = {
+  separated?: ReturnType<typeof separateColours>;
+  pathLimit?: number;
+  retainFineDetail?: boolean;
   generator?: string;
   defaultTreatment?: Partial<ColourTreatment>;
   passIdForColour?: (id: string) => string;
 };
 
 export function generateColourSeparation(image: ImagePixels, canvas: CanvasSettings, placementSettings: RasterPlacementSettings, settings: Record<string, number | string | boolean>, treatments: ColourSeparationSettings | undefined, passes: PlotPass[], pens: PenProfile[], options: ColourGenerationOptions = {}): PlotGeometry {
-  const separated = separateColours(image, settings);
+  const separated = options.separated ?? separateColours(image, settings);
   const { width, height, regionLabels, palette, regions } = separated;
   const bounds = drawableBounds(canvas.widthMm, canvas.heightMm, canvas.marginMm);
   const placement = calculateImagePlacement(width, height, bounds, placementSettings);
@@ -239,7 +242,7 @@ export function generateColourSeparation(image: ImagePixels, canvas: CanvasSetti
     const add = (a: Point, b: Point) => {
       const segment = clip(a, b, bounds);
       if (segment) paths.push({ id: `colour-${paths.length}`, layerId: 'layer-1', passId, channel: region.id, preserveGaps: true, points: segment });
-      if (paths.length > 500_000) throw new Error('Too many colour paths. Increase spacing or the minimum region size.');
+      if (paths.length > (options.pathLimit ?? 500_000)) throw new Error('Too many colour paths. Increase spacing or the minimum region size.');
     };
     // Split marks at source-pixel boundaries so dots and dashes cannot leak into
     // a neighbouring colour, a hole, or a disconnected piece.
@@ -468,7 +471,13 @@ export function generateColourSeparation(image: ImagePixels, canvas: CanvasSetti
         intersections.sort((a, b) => a - b);
         for (let j = 0; j + 1 < intersections.length; j += 2) {
           const left = intersections[j]! + penWidth / 2; const right = intersections[j + 1]! - penWidth / 2;
-          if (right > left) add(unrotate(left, (row + 0.5) * spacing), unrotate(right, (row + 0.5) * spacing));
+          const y = (row + 0.5) * spacing;
+          if (right > left) add(unrotate(left, y), unrotate(right, y));
+          else if (options.retainFineDetail && treatment.fill === 'solid' && right - left + penWidth >= penWidth * 0.35) {
+            // A short stroke with round caps retains narrow branches and wires.
+            const centre = (left + right) / 2;
+            add(unrotate(centre - 0.005, y), unrotate(centre + 0.005, y));
+          }
         }
       }
     }

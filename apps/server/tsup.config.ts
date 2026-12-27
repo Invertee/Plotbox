@@ -9,6 +9,6 @@ export default defineConfig({
   clean: true,
   splitting: false,
   // Workspace packages are symlinked by npm and are not available in the
-  // minimal runtime image, so include this one in the server artifact.
-  noExternal: ['@plotter/core'],
+  // minimal runtime image, so include them in the server artifact.
+  noExternal: [/^@plotter\//],
 });

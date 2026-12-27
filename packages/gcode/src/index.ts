@@ -333,7 +333,7 @@ function passGCode(pass: PlotPass, pen: PenProfile, geometry: PlotGeometry, sett
     }
   }
   const passPaths = geometry.paths.filter((path) => path.passId === pass.id && path.points.length > 1);
-  const ordered = optimisePathOrder(passPaths, { x: 0, y: 0 }, (completed) => {
+  const ordered = pass.pathOrder === 'asDrawn' ? passPaths : optimisePathOrder(passPaths, { x: 0, y: 0 }, (completed) => {
     onProgress?.(0.08 + 0.62 * ((completedBefore + completed) / Math.max(1, totalPaths)), `Optimising ${Math.min(totalPaths, completedBefore + completed).toLocaleString()} of ${totalPaths.toLocaleString()} paths`);
   });
   const paths = joinContinuousPaths(ordered, settings.pathJoinTolerance ?? DEFAULT_PATH_JOIN_TOLERANCE);

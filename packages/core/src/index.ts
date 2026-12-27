@@ -29,6 +29,8 @@ export interface Point {
 
 export interface PlotPath {
   id: string;
+  /** One editable MCP shape can produce several outlines and fill strokes. */
+  shapeId?: string;
   points: Point[];
   closed?: boolean;
   layerId: string;
@@ -151,6 +153,7 @@ export interface PenProfile {
 }
 
 export interface PlotPass {
+  pathOrder?: 'optimise' | 'asDrawn';
   id: string;
   name: string;
   penId: string;
@@ -497,6 +500,8 @@ export interface GCodeSettings {
 }
 
 export interface ProjectState {
+  mcpShapes?: Record<string, { passId: string; source: object }>;
+  mcpTrace?: { colourCount: number; minRegionPixels: number; paperTolerance: number; fit: RasterPlacementSettings['fit'] };
   isometric?: IsometricSettings;
   /** Project-owned paths keep drawings reproducible if Glyphbox changes. */
   isometricGlyphs?: IsometricGlyph[];

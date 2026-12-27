@@ -283,7 +283,11 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
     const penPasses = new Set(passes.filter(pass => (pens.find(pen => pen.id === pass.penId)?.mediaType ?? 'pen') === 'pen').map(pass => pass.id));
     const artwork = project.mode === 'linocut' || project.mode === 'engraving' ? geometry
       : handDrawnGeometry(geometry, canvas, gcode.handDrawn, penPasses);
-    return applyPlotBorder(artwork, canvas, border);
+    const output = applyPlotBorder(artwork, canvas, border);
+    if (project.mode !== 'mcp') return output;
+    // Match the pen order used for the MCP preview and physical plot.
+    const order = new Map(passes.map((pass, index) => [pass.id, index]));
+    return { ...output, paths: [...output.paths].sort((a, b) => (order.get(a.passId) ?? 0) - (order.get(b.passId) ?? 0)) };
   }, [projectMode, project?.state.geometry, canvasKey, project?.state.border, project?.state.gcode.handDrawn, project?.state.passes, project?.state.pens]);
   const drawingLength = useMemo(() => outputGeometry?.paths.reduce((total, item) => total + pathLength(item), 0) ?? 0, [outputGeometry]);
   const latestRenderSignature = useRef(renderSignature);
@@ -408,8 +412,14 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   };
   const importImage = (file?: File) => {
     if (!file) return;
+    if (project.mode === 'mcp' && file.size > 12 * 1024 * 1024) {
+      window.alert('Choose a reference up to 12 MiB.');
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = () => updateState({ sourceImage: String(reader.result), ...resetColours() });
+    reader.onload = () => updateState(project.mode === 'mcp'
+      ? { sourceImage: String(reader.result), sourceName: file.name, mcpTrace: undefined }
+      : { sourceImage: String(reader.result), ...resetColours() });
     reader.readAsDataURL(file);
   };
   const downloadPng = async () => {
@@ -452,6 +462,11 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
         {project.mode === 'mcp' && <div className="stack">
           <label>Server URL<input readOnly value={window.location.origin + '/mcp'} onFocus={event => event.target.select()} /></label>
           <label>Project ID<input readOnly value={project.id} onFocus={event => event.target.select()} /></label>
+          <label className="file-drop"><FileImage /><span><strong>{state.sourceImage ? 'Replace reference' : 'Add reference image'}</strong>
+            <small>{state.sourceName ?? 'PNG, JPEG or WebP'}</small></span>
+            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => importImage(event.target.files?.[0])} />
+          </label>
+          {state.sourceImage && !state.mcpTrace && <p className="panel-copy">Ask your agent to trace the reference.</p>}
           <p className="panel-copy">{syncError || 'Streamable HTTP · No authentication'}</p>
           {state.passes.map(pass => <div className="layer-row" key={pass.id}>
             <span>{pass.name}{!pass.enabled && ' (off)'}</span>

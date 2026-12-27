@@ -84,7 +84,9 @@ Review the [Nominatim usage policy](https://operations.osmfoundation.org/policie
 
 Choose **New project → MCP** or let an agent create one. Connect a Streamable HTTP client to `http://HOST:8787/mcp` with authentication set to **None**. The editor shows the server URL and project ID. Keep access restricted to trusted clients. Anyone who can reach this endpoint can edit or delete MCP projects.
 
-Ask the agent to draw outlines in millimetres from the top left, inside the safe margin. It can manage pen passes, colours, widths and feed rates. The canvas refreshes automatically. Review the drawing in Plotbox and use **Export G-code**. MCP has no machine controls.
+Attach a PNG, JPEG or WebP in chat or add a reference in Plotbox. Ask the agent to run `trace_image` with your pen count and width, then inspect `preview_project`. For existing pens, use `paletteOnly` first and map the detected colours to passes. Retracing reuses the saved image and keeps manual shapes unless `replaceArtwork` is set. Matching paper colours are skipped by default.
+
+`draw_shapes` accepts outlines, solid fills, hatching and crosshatching, with a separate optional outline pass. Supply SVG path data in millimetres from the top left, close filled contours with Z and use nested contours for holes. Set pass order, feeds and widths with `set_pass`. Set `pathOrder` to `asDrawn` for explicit routes. Regenerate fills after changing pen widths. Review the drawing and export G-code in Plotbox.
 
 ## Run locally
 
