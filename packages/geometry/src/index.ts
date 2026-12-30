@@ -1,5 +1,6 @@
 import type { PlotGeometry, PlotPath, Point, RasterPlacementSettings } from '@plotter/core';
 
+export { mcpOutput, plotOrder } from './gel';
 export { BITMAP_FONT } from './bitmapFont';
 export { greetingCardLayout, type OutputPage } from './greetingCard';
 export { handDrawnGeometry, strokeNoise, strokeSeed } from './handDrawn';

@@ -31,6 +31,8 @@ export interface PlotPath {
   id: string;
   /** One editable MCP shape can produce several outlines and fill strokes. */
   shapeId?: string;
+  /** Solid scanlines share a group. Null excludes authored linework. */
+  fillGroup?: string | null;
   points: Point[];
   closed?: boolean;
   layerId: string;
@@ -153,6 +155,7 @@ export interface PenProfile {
 }
 
 export interface PlotPass {
+  loopFill?: boolean;
   pathOrder?: 'optimise' | 'asDrawn';
   id: string;
   name: string;
@@ -500,6 +503,7 @@ export interface GCodeSettings {
 }
 
 export interface ProjectState {
+  avoidInkOverlap?: boolean;
   mcpScene?: { id: string; svg: string; inks: Record<string, string>; elementIds: string[] };
   mcpShapes?: Record<string, { passId: string; source: object }>;
   mcpTrace?: { colourCount: number; minRegionPixels: number; paperTolerance: number; fit: RasterPlacementSettings['fit'] };

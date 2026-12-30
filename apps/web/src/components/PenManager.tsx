@@ -541,6 +541,17 @@ export function PenManager({
                   </button>
                 </div>
               )}
+              {state.algorithmId === 'mcp' && state.passes.length > 1 && <label>Plot position
+                <select value={state.passes.indexOf(pass)} onChange={event => {
+                  const passes = state.passes.filter(item => item !== pass);
+                  passes.splice(Number(event.target.value), 0, pass);
+                  updateState({ passes });
+                }}>
+                  {state.passes.map((item, i) => <option key={item.id} value={i}>
+                    {i + 1}{i === 0 ? ' (first)' : i === state.passes.length - 1 ? ' (last, on top)' : ''}
+                  </option>)}
+                </select>
+              </label>}
               <PenSettings
                 algorithmId={state.algorithmId}
                 pen={pen}

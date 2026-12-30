@@ -239,9 +239,9 @@ export function generateColourSeparation(image: ImagePixels, canvas: CanvasSetti
     const passId = treatment.passId ?? (options.passIdForColour ?? colourPassId)(region.colourId);
     const pen = pens.find(p => p.id === passes.find(pass => pass.id === passId)?.penId);
     const penWidth = bounded(pen?.widthMm, 0.3, 0.05, 10);
-    const add = (a: Point, b: Point) => {
+    const add = (a: Point, b: Point, solid = false) => {
       const segment = clip(a, b, bounds);
-      if (segment) paths.push({ id: `colour-${paths.length}`, layerId: 'layer-1', passId, channel: region.id, preserveGaps: true, points: segment });
+      if (segment) paths.push({ id: `colour-${paths.length}`, layerId: 'layer-1', passId, channel: region.id, ...(options.generator === 'mcp' ? { fillGroup: solid ? region.id : null } : {}), preserveGaps: true, points: segment });
       if (paths.length > (options.pathLimit ?? 500_000)) throw new Error('Too many colour paths. Increase spacing or the minimum region size.');
     };
     // Split marks at source-pixel boundaries so dots and dashes cannot leak into
@@ -472,7 +472,7 @@ export function generateColourSeparation(image: ImagePixels, canvas: CanvasSetti
         for (let j = 0; j + 1 < intersections.length; j += 2) {
           const left = intersections[j]! + penWidth / 2; const right = intersections[j + 1]! - penWidth / 2;
           const y = (row + 0.5) * spacing;
-          if (right > left) add(unrotate(left, y), unrotate(right, y));
+          if (right > left) add(unrotate(left, y), unrotate(right, y), treatment.fill === 'solid');
           else if (options.retainFineDetail && treatment.fill === 'solid' && right - left + penWidth >= penWidth * 0.35) {
             // A short stroke with round caps retains narrow branches and wires.
             const centre = (left + right) / 2;

@@ -2,11 +2,11 @@ import { NumberInput } from './NumberInput';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PenManager, PenSummary } from './PenManager';
 import { aligned, PassPlacement, PassSlider } from './PassPlacement';
-import { ArrowLeft, Cable, ChevronDown, ChevronUp, Download, FileImage, ImageDown, PenTool, Maximize2, Play, RefreshCw, Save, Terminal, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Cable, ChevronDown, ChevronUp, Download, FileImage, ImageDown, PenTool, Maximize2, Play, RefreshCw, Save, Terminal, Upload, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { isometricLayers, DEFAULT_BORDER, DEFAULT_HAND_DRAWN, DEFAULT_PREPROCESS, DEFAULT_RASTER_PLACEMENT, DEFAULT_TURTLE_PLACEMENT, PAPER_COLOURS, type BorderPattern, type PaperColour, type PlotGeometry, type PlotPath, type ProjectState } from '@plotter/core';
 import { ALGORITHMS, GLYPHSCAPE, FACE_GENERATOR, faceTiles, type FaceTile, algorithmDefaults, generateMapAnnotations, generateVectorLayers, maskPathsBehindMapAnnotations, maskPathsBehindMapTitle, ensureColourPasses, ensureScribbleColourPasses } from '@plotter/algorithms';
 import type { GCodeDocument } from '@plotter/gcode';
-import { greetingCardLayout, handDrawnGeometry, applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
+import { mcpOutput, greetingCardLayout, handDrawnGeometry, applyPlotBorder, BORDER_LAYER_ID, pathLength } from '@plotter/geometry';
 import { RenderProgress } from './RenderProgress';
 import { api } from '../api';
 import { fitsCanvas, type CanvasSettings } from '@plotter/core';
@@ -279,16 +279,13 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
   const renderSignature = useMemo(() => JSON.stringify({ projectId, algorithmId, settingsKey, preprocessKey, placementKey, turtlePlacementKey, sourceImage, canvasKey, passIds, mosaicPenPassesKey, layersKey, annotationsKey, mapTitleKey, isometricKey, projectMode, redrawNonce, colourKey, colourPensKey }), [projectId, algorithmId, settingsKey, preprocessKey, placementKey, turtlePlacementKey, sourceImage, canvasKey, passIds, mosaicPenPassesKey, layersKey, annotationsKey, mapTitleKey, isometricKey, projectMode, redrawNonce, colourKey, colourPensKey]);
   const outputGeometry = useMemo(() => {
     if (!project) return undefined;
+    if (project.mode === 'mcp') return mcpOutput(project.state);
     const { geometry, canvas, border, passes, pens, gcode } = project.state;
     const penPasses = new Set(passes.filter(pass => (pens.find(pen => pen.id === pass.penId)?.mediaType ?? 'pen') === 'pen').map(pass => pass.id));
     const artwork = project.mode === 'linocut' || project.mode === 'engraving' ? geometry
       : handDrawnGeometry(geometry, canvas, gcode.handDrawn, penPasses);
-    const output = applyPlotBorder(artwork, canvas, border);
-    if (project.mode !== 'mcp') return output;
-    // Match the pen order used for the MCP preview and physical plot.
-    const order = new Map(passes.map((pass, index) => [pass.id, index]));
-    return { ...output, paths: [...output.paths].sort((a, b) => (order.get(a.passId) ?? 0) - (order.get(b.passId) ?? 0)) };
-  }, [projectMode, project?.state.geometry, canvasKey, project?.state.border, project?.state.gcode.handDrawn, project?.state.passes, project?.state.pens]);
+    return applyPlotBorder(artwork, canvas, border);
+  }, [projectMode, project?.state.avoidInkOverlap, project?.state.layers, project?.state.geometry, canvasKey, project?.state.border, project?.state.gcode.handDrawn, project?.state.passes, project?.state.pens]);
   const drawingLength = useMemo(() => outputGeometry?.paths.reduce((total, item) => total + pathLength(item), 0) ?? 0, [outputGeometry]);
   const latestRenderSignature = useRef(renderSignature);
 
@@ -469,9 +466,22 @@ export function Editor({ projectId, onBack }: { projectId: string; onBack: () =>
           </label>
           {state.sourceImage && !state.mcpTrace && <p className="panel-copy">Ask your agent to trace the reference.</p>}
           <p className="panel-copy">{syncError || 'Streamable HTTP · No authentication'}</p>
+          <label className="check-field">
+            <input type="checkbox" checked={!!state.avoidInkOverlap} onChange={e => updateState({ avoidInkOverlap: e.target.checked })} />
+            Avoid ink overlap
+          </label>
+          {outputGeometry && 'loopLimitReached' in outputGeometry && !!outputGeometry.loopLimitReached &&
+            <small>Loop limit reached. Remaining fills use straight lines.</small>}
+          {state.avoidInkOverlap && <small>Later colours cut gaps in earlier passes.</small>}
           {state.passes.map(pass => <div className="layer-row" key={pass.id}>
-            <span>{pass.name}{!pass.enabled && ' (off)'}</span>
-            <span>{state.geometry.paths.filter(path => path.passId === pass.id).length} paths</span>
+            <button className="icon-button small" aria-pressed={pass.enabled}
+              aria-label={'Include ' + pass.name + ' in preview and export'}
+              title={(pass.enabled ? 'Hide ' : 'Show ') + pass.name + ' in preview and export'}
+              onClick={() => updateState({ passes: state.passes.map(p => p === pass ? { ...p, enabled: !p.enabled } : p) })}>
+              {pass.enabled ? <Eye /> : <EyeOff />}
+            </button>
+            <span style={{ flex: 1, overflowWrap: 'anywhere' }}>{pass.name}{!pass.enabled && ' (off)'}</span>
+            <span>{outputGeometry!.paths.filter(path => path.passId === pass.id).length} paths</span>
           </div>)}
         </div>}
         {(project.mode === 'raster' || project.mode === 'engraving') && <div className="stack">

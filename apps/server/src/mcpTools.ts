@@ -60,7 +60,7 @@ function describe({ id, name, updatedAt, state }: Project) {
     stats.set(path.passId, lengths);
   }
   return {
-    id, name, updatedAt, canvas, travelFeed: gcode.travelFeed, pathCount: geometry.paths.length,
+    id, name, updatedAt, canvas, avoidInkOverlap: !!state.avoidInkOverlap, travelFeed: gcode.travelFeed, pathCount: geometry.paths.length,
     shapeCount: new Set(geometry.paths.map(p => p.shapeId ?? p.id)).size,
     reference: state.sourceImage ? { name: state.sourceName, trace: state.mcpTrace } : undefined,
     scene: state.mcpScene && { id: state.mcpScene.id, inks: state.mcpScene.inks, elementIds: state.mcpScene.elementIds.slice(0, 100) },
@@ -85,10 +85,10 @@ function save(project: Project) {
 
 type Target = { projectId: string };
 type PassSettings = Target & Partial<Pick<PenProfile, 'color' | 'widthMm' | 'xyFeed' | 'zUpFeed' | 'zDownFeed'>> & {
-  passId?: string; name?: string; enabled?: boolean; position?: number; pathOrder?: 'optimise' | 'asDrawn';
+  passId?: string; name?: string; enabled?: boolean; position?: number; loopFill?: boolean; avoidInkOverlap?: boolean; pathOrder?: 'optimise' | 'asDrawn';
 };
 
-function setPass({ projectId, passId, name, enabled, position, pathOrder, ...settings }: PassSettings) {
+function setPass({ projectId, passId, name, enabled, position, pathOrder, loopFill, avoidInkOverlap, ...settings }: PassSettings) {
   const project = load(projectId);
   const { passes, pens } = project.state;
   if (!passId) {
@@ -106,6 +106,8 @@ function setPass({ projectId, passId, name, enabled, position, pathOrder, ...set
   Object.assign(pen, settings);
   if (name) pass.name = name.trim();
   if (enabled !== undefined) pass.enabled = enabled;
+  if (loopFill !== undefined) pass.loopFill = loopFill;
+  if (avoidInkOverlap !== undefined) project.state.avoidInkOverlap = avoidInkOverlap;
   if (pathOrder) pass.pathOrder = pathOrder;
   if (position !== undefined) {
     if (position > passes.length) throw new ToolError('Position exceeds pass count.');
@@ -215,11 +217,11 @@ function draw({ projectId, passId, shapes }: Target & { passId: string; shapes: 
       }
       if (filled) {
         for (const line of fillContours(contours, shape, pen.widthMm)) {
-          paths.push({ ...base, id: id + '-' + paths.length, shapeId: id, points: line, closed: false });
+          paths.push({ ...base, id: id + '-' + paths.length, shapeId: id, fillGroup: shape.fill === 'solid' ? id : null, points: line, closed: false });
         }
       }
       if (outline) for (const contour of contours) {
-        paths.push({ ...base, ...contour, id: paths.length ? id + '-' + paths.length : id,
+        paths.push({ ...base, ...contour, fillGroup: null, id: paths.length ? id + '-' + paths.length : id,
           shapeId: id, passId: shape.outlinePassId ?? target });
       }
     } catch (error) { throw new ToolError((error as Error).message); }
@@ -307,7 +309,7 @@ function writeScene(args: WriteScene) {
 
 export const tools = [
   tool('scene_guide', 'Read the SVG drawing vocabulary and a complete original vector example. Use for text-to-plot requests without a reference image.', object({}), () => guide, true),
-  tool('compose_scene', 'Create a complete plot directly from a description. Author SVG markup with viewBox, named groups, paths, primitives, defs/use, transforms and text. Use scene_guide for syntax. Colours become pen passes. Filled objects hide strokes behind them. Inspect preview_project and refine with edit_scene. Independent strokes and traces are retained.',
+  tool('compose_scene', 'Create a complete plot directly from a description. Author SVG markup with viewBox, named groups, paths, primitives, defs/use, transforms and text. Use scene_guide for syntax. Use closed solid fills for broad areas so gel loops remain available. Colours become pen passes. Filled objects hide strokes behind them. Inspect preview_project and refine with edit_scene. Independent strokes and traces are retained.',
     object({ ...sceneFields, svg, replace: { type: 'boolean', description: 'Replace an existing SVG composition.' } }, ['projectId', 'svg']), writeScene),
   tool<Target & { id?: string }>('get_scene', 'Read the editable SVG composition or a single named element by id.', object({ projectId, id }, ['projectId']), args => {
     const project = load(args.projectId);
@@ -339,6 +341,8 @@ export const tools = [
     ({ deleted: deleteProject(load(args.projectId).id) })),
   tool<PassSettings>('set_pass', 'Omit passId to add a pen pass or supply it to edit one. Position starts at 1. Pen settings affect all passes sharing the pen.', object({
     projectId, passId: id, name, enabled: { type: 'boolean' }, position: { type: 'integer', minimum: 1 },
+    loopFill: { type: 'boolean', description: 'Use continuous overlapping loops for dense solid fills on this pass.' },
+    avoidInkOverlap: { type: 'boolean', description: 'Project-wide. Clip earlier pen paths under later enabled colours using both nib widths.' },
     pathOrder: { type: 'string', enum: ['optimise', 'asDrawn'], description: 'Minimise pen travel (default), or preserve authored stroke order and direction.' },
     color: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }, widthMm: { ...positive, maximum: 100 },
     xyFeed: feed, zUpFeed: feed, zDownFeed: feed,
@@ -357,7 +361,7 @@ export const tools = [
   tool('trace_image', 'Convert an attached reference or the saved image into pen passes. Use paletteOnly first for existing pens. Map detected colour IDs (light to dark) to passId, fill, angle, hatch spacing or enabled. Unmapped colours get automatic pens. Defaults to 8 colours, solid fill at 85% pen width and contain. Call again without file to refine. Replaces the previous trace, retaining manual shapes unless replaceArtwork is true.', traceSchema, trace),
   tool<Target>('preview_project', 'Return a PNG of the plotted strokes on the project paper. Check fill density, gaps and pen colours before refining.', object({ projectId }),
     args => preview(load(args.projectId).state), true),
-  tool('draw_shapes', 'Draw or replace whole shapes in paper mm from top left. Use per-shape passId to override the batch pen. Fill defaults to none. For solid, hatch or crosshatch, set angle in degrees and optional spacingMm. Set outlinePassId for a separate outline. Use path with SVG d for curves and holes. Use polyline for an exact continuous pen route. Supply an existing id to replace all strokes of that shape.', object({ projectId, passId: id, shapes }), draw),
+  tool('draw_shapes', 'Draw or replace whole shapes in paper mm from top left. Use per-shape passId to override the batch pen. Fill defaults to none. Use a closed shape with solid fill for broad gel areas instead of individual lines. For solid, hatch or crosshatch, set angle in degrees and optional spacingMm. Set outlinePassId for a separate outline. Use path with SVG d for curves and holes. Use polyline for an exact continuous pen route. Supply an existing id to replace all strokes of that shape.', object({ projectId, passId: id, shapes }), draw),
   tool<Target & { offset?: number; limit?: number; passId?: string }>('list_shapes', 'Read logical shapes, source parameters, first plotted stroke and stroke counts. Optionally filter by pass.', object({
     projectId, passId: id, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
   }, ['projectId']), ({ projectId, passId, offset = 0, limit = 20 }) => {

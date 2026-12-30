@@ -14,6 +14,8 @@ export const guide = {
   pens: 'Use #RGB, #RRGGBB, black, white or none. Default fill black, default stroke none. Matching pen colours are reused. Supply inks for explicit pass mapping or to name new pens. Stroke thickness is the actual pen width.',
   layering: 'Back to front. Closed fills cut away earlier marks, even for hatching. Use fill="paper" to erase, fill="none" for open strokes and data-overlay="true" to leave underlying strokes. Compound paths use even-odd holes.',
   texture: 'Set data-fill="solid", "hatch" or "crosshatch", data-spacing in paper mm and data-angle in degrees. Solid defaults to 85% pen width. Repeat any group or motif with data-repeat and data-step (incremental transform).',
+  solidAreas: 'For broad colour areas use a closed path such as <path id="tank" d="M10 40 Q10 10 70 20 L80 40 Z" fill="#ffdf23" data-fill="solid"/>. Leave spacing at its default. Keep lettering, fine detail and outlines separate. Do not simulate solid fills with repeated strokes. For draw_shapes use fill="solid" on a closed shape.',
+  gelPens: 'Set the actual pen width before composing. For gel fills use set_pass with the fill passId and loopFill=true. Plot broad colours first and fine details last using position (1 is first). For inks that gum up at crossings set avoidInkOverlap=true once per project. Later enabled colours take priority. Preview after ordering and check small details and gaps. Leave overlap protection off for intentional overprinting.',
   revisions: 'Use unique id attributes for editable elements. Append elements or set attributes by ID. Use get_scene with an element ID to read a fragment. Supply expectedVersion from get_project to protect against concurrent edits.',
   limits: 'One editable scene per project. Use up to 32 colours, 5,000 SVG elements and 250,000 characters. Use flat inks, single-line lettering and local definitions. Avoid CSS classes, gradients, filters, images and external links.',
   example: '<svg viewBox="0 0 300 200"><defs><path id="leaf" d="M0 0Q-20 -25 0 -54Q20 -25 0 0Z"/></defs><g id="flower" transform="translate(150 85)" fill="#287666" data-fill="hatch" data-angle="35" data-spacing="1.2"><use href="#leaf" data-repeat="12" data-step="rotate(30)"/></g><circle id="centre" cx="150" cy="85" r="14" fill="#ea9b31"/><text id="caption" x="150" y="170" text-anchor="middle" font-size="10" fill="#287666">BLOOM</text></svg>',
@@ -158,11 +160,11 @@ export function compose(state: ProjectState, input: SceneInput) {
   for (const item of items.reverse()) {
     const { paths, fill, stroke, style } = item;
     const group: PlotPath[] = [];
-    const emit = (line: Point[], passId: string, closed = false) => {
+    const emit = (line: Point[], passId: string, closed = false, fillGroup: string | null = null) => {
       if (++candidates > 150000) throw new Error('Too many strokes. Increase spacing or reduce repeats.');
       for (const segment of visibility.strokes(line, closed)) {
         if (++strokes > 50000 || (points += segment.length) > 500000) throw new Error('Scene too dense. Increase spacing or reduce repeats.');
-        group.push({ id: sceneId + '-' + strokes, shapeId: sceneId, layerId: state.layers[0]!.id, passId, preserveGaps: true, points: segment });
+        group.push({ id: sceneId + '-' + strokes, shapeId: sceneId, layerId: state.layers[0]!.id, passId, fillGroup, preserveGaps: true, points: segment });
       }
     };
     const rings = paths.filter(p => p.points.length >= 3).map(p => ({ ...p, closed: true }));
@@ -173,7 +175,7 @@ export function compose(state: ProjectState, input: SceneInput) {
       const spacingMm = style['data-spacing'] === undefined ? undefined : numeric(style['data-spacing']);
       if (spacingMm !== undefined && (spacingMm < 0.05 || spacingMm > 100)) throw new Error('Use spacing from 0.05 to 100 mm.');
       const lines = fillContours(rings, { fill: method as Fill, angle: numeric(style['data-angle']), spacingMm }, ink.width, true, fillBudget);
-      for (const line of lines) emit(line, ink.id);
+      for (const line of lines) emit(line, ink.id, false, method === 'solid' ? sceneId + '-' + groups.length : null);
       if (!lines.length && stroke === 'none' && method === 'solid') {
         for (const path of rings) emit(path.points, ink.id, true);
       }

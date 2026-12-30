@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDefaultState } from '@plotter/core';
+import { mcpOutput } from '@plotter/geometry';
 import { generateGCode } from '@plotter/gcode';
 
 const app = Fastify();
@@ -59,6 +60,22 @@ describe('Plotbox MCP', () => {
     expect(database.getProject(existing.id)).toEqual(existing);
     await call('delete_project', { projectId });
     expect(database.getProject(projectId)).toBeUndefined();
+  });
+
+  it('retains solid shapes and exposes gel settings through set_pass', async () => {
+    const { id: projectId } = await call('create_project', { name: 'Gel' });
+    const { passId } = await call('set_pass', { projectId, name: 'Yellow', widthMm: 0.6, loopFill: true, avoidInkOverlap: true });
+    await call('draw_shapes', { projectId, passId, shapes: [
+      { type: 'rectangle', x: 20, y: 20, width: 40, height: 20, fill: 'solid', outline: false },
+    ] });
+    const summary = await call('get_project', { projectId });
+    expect(summary.avoidInkOverlap).toBe(true);
+    expect(summary.passes.at(-1).loopFill).toBe(true);
+    const { state } = database.getProject(projectId)!;
+    expect(state.geometry.paths.every(p => p.fillGroup && p.points.length === 2)).toBe(true);
+    expect(mcpOutput(state).paths.length).toBeLessThan(3);
+    await call('set_pass', { projectId, passId, loopFill: false, avoidInkOverlap: false });
+    expect(mcpOutput(database.getProject(projectId)!.state).paths).toEqual(state.geometry.paths);
   });
 
   it('persists ordered passes and canonical paths for combined and split G-code', async () => {

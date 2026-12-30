@@ -20,6 +20,12 @@ export function PenSettings({ algorithmId, pass, pen, updatePass, updatePen, onC
         Pass name
         <input value={pass.name} onChange={(event) => updatePass(pass.id, { name: event.target.value })} />
       </label>
+      {algorithmId === 'mcp' && (pen.mediaType ?? 'pen') === 'pen' && <label>Solid fill
+        <select value={pass.loopFill ? 'loops' : 'lines'} onChange={e => updatePass(pass.id, { loopFill: e.target.value === 'loops' })}>
+          <option value="lines">Straight lines</option>
+          <option value="loops">Overlapping loops</option>
+        </select>
+      </label>}
       {algorithmId === 'mcp' && <label>Path order
         <select value={pass.pathOrder ?? 'optimise'} onChange={event => updatePass(pass.id, { pathOrder: event.target.value as PlotPass['pathOrder'] })}>
           <option value="optimise">Minimise travel</option>

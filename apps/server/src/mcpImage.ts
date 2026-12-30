@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import { PAPER_COLOURS, defaultPen, makeId, type ColourTreatment, type ProjectState } from '@plotter/core';
-import { applyPlotBorder, handDrawnGeometry } from '@plotter/geometry';
+import { mcpOutput, plotOrder } from '@plotter/geometry';
 import { generateColourSeparation, separateColours } from '@plotter/algorithms/colourSeparation';
 
 type Mapping = {
@@ -143,15 +143,14 @@ export async function traceImage(state: ProjectState, args: TraceInput) {
 }
 
 export async function preview(state: ProjectState) {
-  const { canvas, passes, pens, geometry, border, gcode } = state;
+  const { canvas, passes, pens } = state;
   const enabled = new Set(passes.filter(p => p.enabled).map(p => p.id));
-  const penPasses = new Set(passes.filter(p => (pens.find(item => item.id === p.penId)?.mediaType ?? 'pen') === 'pen').map(p => p.id));
-  const artwork = applyPlotBorder(handDrawnGeometry(geometry, canvas, gcode.handDrawn, penPasses), canvas, border);
+  const artwork = mcpOutput(state);
   const scale = 1400 / Math.max(canvas.widthMm, canvas.heightMm);
   const svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.max(1, Math.round(canvas.widthMm * scale)) +
     '" height="' + Math.max(1, Math.round(canvas.heightMm * scale)) + '" viewBox="0 0 ' + Number(canvas.widthMm) + ' ' + Number(canvas.heightMm) + '">',
     '<rect width="100%" height="100%" fill="' + PAPER_COLOURS[canvas.paperColour ?? 'white'] + '"/>'];
-  for (const pass of passes) {
+  for (const pass of plotOrder(passes)) {
     const pen = pens.find(item => item.id === pass.penId);
     if (!enabled.has(pass.id) || !pen || !/^#[a-f0-9]{6}$/i.test(pen.color)) continue;
     const strokes = artwork.paths.filter(path => path.passId === pass.id);

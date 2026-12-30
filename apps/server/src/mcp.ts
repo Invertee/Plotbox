@@ -46,7 +46,7 @@ export function registerMcp(app: FastifyInstance) {
           protocolVersion: versions.includes(String(params.protocolVersion)) ? params.protocolVersion : versions[0],
           capabilities: { tools: {} },
           serverInfo: { name: 'plotbox', version: '0.3.30' },
-          instructions: 'Use get_project before drawing. For a description, design an original vector illustration directly with compose_scene. No image or local file is needed. Call scene_guide for examples. Compose named groups back to front, use repeated motifs, curves, texture and negative space. Inspect preview_project, then refine with edit_scene. Use draw_shapes for independent strokes. Only use trace_image when the user wants a supplied bitmap traced. Review and export G-code in Plotbox.',
+          instructions: 'Use get_project before drawing. For a description, design an original vector illustration directly with compose_scene. No image or local file is needed. Call scene_guide for examples. Compose named groups back to front, use repeated motifs, curves, texture and negative space. Inspect preview_project, then refine with edit_scene. Use closed solid fills for broad colour areas, never stacks of individual lines. For gel pens see scene_guide and set_pass loopFill. Use draw_shapes for independent strokes. Only use trace_image when the user wants a supplied bitmap traced. Review and export G-code in Plotbox.',
         });
       case 'ping': return success({});
       case 'tools/list': return success({ tools: tools.map(tool => tool.definition) });
